@@ -13,6 +13,7 @@ public:
     struct Packet { uint64_t sequence=0; unsigned ticks=0; bool terminator=false; std::vector<uint8_t> bytes; double arrived=0; bool reset=false; };
     static constexpr size_t capacity=12;
     static constexpr double maximumAge=.12;
+    static constexpr double maximumScheduleLead=.09;
     bool push(Packet packet,double now) {
         if(packet.sequence>UINT64_MAX-12 || packet.bytes.size()>8192 || packet.ticks>12 || (packet.bytes.empty() && !packet.terminator))return false;
         if(!initialized || now-lastArrival>.25){
@@ -35,9 +36,17 @@ public:
         }
         if(!measured || packet.sequence>measuredSequence){measured=true;measuredSequence=packet.sequence;measuredArrival=now;}
         lastArrival=now;packet.arrived=now;
+        double impliedBase=now-(double(packet.sequence)-double(baseSequence))*.01;
         double nominal=baseArrival+targetDelay()+(double(packet.sequence)-double(baseSequence))*.01;
         if(packets.size()>=capacity || (started && packet.sequence>expected && packet.sequence-expected>24) || now-nominal>maximumAge){
             packets.clear();started=false;resetPending=true;baseSequence=packet.sequence;baseArrival=now;
+        } else if(nominal-now>maximumScheduleLead){
+            // First packet of an utterance can be delayed by Wi-Fi power-save wakeup;
+            // pull baseArrival earlier when follow-up frames arrive faster so queued
+            // frames are played before aging past maximumAge.
+            baseArrival=impliedBase;
+        } else if(impliedBase<baseArrival){
+            baseArrival+=(impliedBase-baseArrival)*.125;
         }
         if(!started)baseSequence=std::min(baseSequence,packet.sequence);
         packets.emplace(packet.sequence,std::move(packet));return true;
@@ -46,7 +55,7 @@ public:
     std::optional<double> nextDeadline() const {
         if(packets.empty())return {};
         const auto &packet=packets.begin()->second;
-        return std::min(baseArrival+targetDelay()+(double(packet.sequence)-double(baseSequence))*.01,packet.arrived+maximumAge);
+        return std::min(baseArrival+targetDelay()+(double(packet.sequence)-double(baseSequence))*.01,packet.arrived+maximumScheduleLead);
     }
     std::optional<Packet> pop(double now) {
         while(!packets.empty()){

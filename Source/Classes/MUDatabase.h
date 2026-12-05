@@ -2,10 +2,9 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-#import "FMDatabase.h"
+#import <Foundation/Foundation.h>
 
 @class MUFavouriteServer;
-@class Identity;
 
 @interface MUDatabase : NSObject
 
@@ -16,7 +15,6 @@
 + (void) storeFavourite:(MUFavouriteServer *)favServ;
 + (void)storePassword:(NSString *)password forFavouriteWithPrimaryKey:(NSInteger)primaryKey;
 + (void) deleteFavourite:(MUFavouriteServer *)favServ;
-+ (void) storeFavourites:(NSArray *)favourites;
 + (NSMutableArray *) fetchAllFavourites;
 
 // Successful connections, newest first. History never contains passwords.

@@ -33,9 +33,6 @@
 - (void)setIssuerText:(NSString *)value { _issuer = [value copy]; [self updateContent]; }
 - (void)setExpiryText:(NSString *)value { _expiry = [value copy]; [self updateContent]; }
 - (void)setIsIntermediate:(BOOL)value { _isIntermediate = value; [self updateContent]; }
-- (BOOL)isIntermediate { return _isIntermediate; }
 - (void)setIsExpired:(BOOL)value { _isExpired = value; [self updateContent]; }
-- (BOOL)isExpired { return _isExpired; }
 - (void)setIsCurrentCertificate:(BOOL)value { _isCurrentCert = value; [self updateContent]; }
-- (BOOL)isCurrentCertificate { return _isCurrentCert; }
 @end

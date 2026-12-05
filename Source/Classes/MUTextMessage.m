@@ -4,62 +4,46 @@
 
 #import "MUTextMessage.h"
 
-@interface MUTextMessage () {
-}
+@interface MUTextMessage ()
 - (id)initWithHeading:(NSString *)heading message:(NSString *)msg date:(NSDate *)date links:(NSArray *)links images:(NSArray *)images sentBySelf:(BOOL)sentBySelf;
 @end
 
 @implementation MUTextMessage
-@synthesize embeddedImageSizes=_embeddedImageSizes;
+@synthesize embeddedImageSizes = _embeddedImageSizes;
+@synthesize senderName = _senderName;
+@synthesize senderSession = _senderSession;
+@synthesize clusterKey = _clusterKey;
+@synthesize isDirectMessage = _isDirectMessage;
+@synthesize isCustomDestination = _isCustomDestination;
+@synthesize effectIdentifier = _effectIdentifier;
+@synthesize replyAuthor = _replyAuthor;
+@synthesize replyPreview = _replyPreview;
 
 - (id)initWithHeading:(NSString *)heading message:(NSString *)msg date:(NSDate *)date links:(NSArray *)links images:(NSArray *)images sentBySelf:(BOOL)sentBySelf {
     if ((self = [super init])) {
-        _heading = heading;
-        _msg = msg;
+        _heading = [heading copy];
+        _msg = [msg copy];
         _date = date;
         _self = sentBySelf;
-        _links = links;
-        _images = images;
-        NSMutableArray *sizes=[NSMutableArray array];
-        for(UIImage *image in images)[sizes addObject:[NSValue valueWithCGSize:image.size]];
-        _embeddedImageSizes=sizes;
+        _links = [links copy];
+        _images = [images copy];
+        NSMutableArray *sizes = [NSMutableArray array];
+        for (UIImage *image in images) [sizes addObject:[NSValue valueWithCGSize:image.size]];
+        _embeddedImageSizes = sizes;
     }
     return self;
 }
 
-- (NSString *) heading {
-    return _heading;
-}
+- (NSString *)heading { return _heading; }
+- (NSString *)message { return _msg; }
+- (NSDate *)date { return _date; }
+- (NSInteger)numberOfAttachments { return [_links count] + [_embeddedImageSizes count]; }
+- (BOOL)hasAttachments { return [self numberOfAttachments] > 0; }
+- (NSArray *)embeddedLinks { return _links; }
+- (NSArray *)embeddedImages { return _images; }
+- (BOOL)isSentBySelf { return _self; }
 
-- (NSString *) message {
-    return _msg;
-}
-
-- (NSDate *) date {
-    return _date;
-}
-
-- (NSInteger) numberOfAttachments {
-    return [_links count] + [_embeddedImageSizes count];
-}
-
-- (BOOL) hasAttachments {
-    return [self numberOfAttachments] > 0;
-}
-
-- (NSArray *) embeddedLinks {
-    return _links;
-}
-
-- (NSArray *) embeddedImages {
-    return _images;
-}
-
-- (BOOL) isSentBySelf {
-    return _self;
-}
-
-+ (MUTextMessage *) textMessageWithHeading:(NSString *)heading andMessage:(NSString *)msg andEmbeddedLinks:(NSArray *)links andEmbeddedImages:(NSArray *)images andTimestampDate:(NSDate *)timestampDate isSentBySelf:(BOOL)sentBySelf {
++ (MUTextMessage *)textMessageWithHeading:(NSString *)heading andMessage:(NSString *)msg andEmbeddedLinks:(NSArray *)links andEmbeddedImages:(NSArray *)images andTimestampDate:(NSDate *)timestampDate isSentBySelf:(BOOL)sentBySelf {
     return [[MUTextMessage alloc] initWithHeading:heading message:msg date:timestampDate links:links images:images sentBySelf:sentBySelf];
 }
 

@@ -13,12 +13,11 @@
 
 @interface MUCertificatePreferencesViewController () {
     NSMutableArray   *_certificateItems;
-    BOOL             _picker;
     NSUInteger       _selectedIndex;
     BOOL             _showAll;
 }
 - (void) fetchCertificates;
-- (void) deleteCertificateForRow:(NSUInteger)row;
+- (BOOL) deleteCertificateForRow:(NSUInteger)row;
 @end
 
 @implementation MUCertificatePreferencesViewController
@@ -28,7 +27,6 @@
 
 - (id) init {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
         _showAll = [[[NSUserDefaults standardUserDefaults] objectForKey:@"CertificatesShowIntermediates"] boolValue];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(certificatesChanged:) name:MUCertificatesDidChangeNotification object:nil];
     }
@@ -61,6 +59,7 @@
     
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 100;
+    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
     [self fetchCertificates];
     [self.tableView reloadData];
     
@@ -163,8 +162,17 @@
 
 - (void) tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (editingStyle == UITableViewCellEditingStyleDelete) {
-        [self deleteCertificateForRow:[indexPath row]];
-        [tableView deleteRowsAtIndexPaths:[NSArray arrayWithObject:indexPath] withRowAnimation:UITableViewRowAnimationRight];
+        if ([self deleteCertificateForRow:[indexPath row]]) {
+            [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationRight];
+            NSData *curPersistentRef = [[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultCertificate"];
+            _selectedIndex = NSNotFound;
+            for (NSUInteger i = 0; i < _certificateItems.count; i++) {
+                BOOL isCurrent = curPersistentRef && [_certificateItems[i][@"persistentRef"] isEqualToData:curPersistentRef];
+                if (isCurrent) _selectedIndex = i;
+                MUCertificateCell *cell = (MUCertificateCell *)[tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
+                if ([cell isKindOfClass:MUCertificateCell.class]) [cell setIsCurrentCertificate:isCurrent];
+            }
+        }
     }
 }
 
@@ -186,7 +194,9 @@
     __weak MUCertificatePreferencesViewController *weakSelf = self;
     UIAction *generate = [UIAction actionWithTitle:NSLocalizedString(@"Generate New Certificate", nil) image:[UIImage systemImageNamed:@"person.crop.circle.badge.plus"] identifier:nil handler:^(UIAction *action) {
         MUCertificateCreationView *form = [MUCertificateCreationView new];
-        [weakSelf presentViewController:[[UINavigationController alloc] initWithRootViewController:form] animated:YES completion:nil];
+        UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:form];
+        modal.modalPresentationStyle = UIModalPresentationFormSheet;
+        [weakSelf presentViewController:modal animated:YES completion:nil];
     }];
     UIAction *filter = [UIAction actionWithTitle:self->_showAll ? NSLocalizedString(@"Show Identities Only", nil) : NSLocalizedString(@"Show All Certificates", nil) image:[UIImage systemImageNamed:@"line.3.horizontal.decrease"] identifier:nil handler:^(UIAction *action) {
         MUCertificatePreferencesViewController *controller = weakSelf;
@@ -197,7 +207,9 @@
     }];
     UIAction *import = [UIAction actionWithTitle:NSLocalizedString(@"Import From iTunes", nil) image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *action) {
         MUCertificateDiskImportViewController *files = [MUCertificateDiskImportViewController new];
-        [weakSelf presentViewController:[[UINavigationController alloc] initWithRootViewController:files] animated:YES completion:nil];
+        UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:files];
+        modal.modalPresentationStyle = UIModalPresentationFormSheet;
+        [weakSelf presentViewController:modal animated:YES completion:nil];
     }];
     return @[generate, import, filter];
 }
@@ -278,13 +290,15 @@
     }
 }
 
-- (void) deleteCertificateForRow:(NSUInteger)row {
-    // Delete a certificate from the keychain
+- (BOOL) deleteCertificateForRow:(NSUInteger)row {
+    if (row >= _certificateItems.count) return NO;
     NSDictionary *dict = [_certificateItems objectAtIndex:row];
     OSStatus err = [MUCertificateController deleteCertificateWithPersistentRef:[dict objectForKey:@"persistentRef"]];
     if (err == noErr) {
         [_certificateItems removeObjectAtIndex:row];
+        return YES;
     }
+    return NO;
 }
 
 @end

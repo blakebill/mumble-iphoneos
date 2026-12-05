@@ -5,11 +5,11 @@
 
 #import "MUPreferencesViewController.h"
 #import "MUApplicationDelegate.h"
+#import "MUConnectionController.h"
 #import "MUCertificatePreferencesViewController.h"
 #import "MUAudioTransmissionPreferencesViewController.h"
 #import "MUAdvancedAudioPreferencesViewController.h"
 #import "MUCertificateController.h"
-#import "MUImage.h"
 #import "MUAboutViewController.h"
 
 #import "MLClient.h"
@@ -25,9 +25,7 @@
 #pragma mark Initialization
 
 - (id) init {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
-    }
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
     return self;
 }
 
@@ -217,10 +215,12 @@
 
 - (void) audioVolumeChanged:(UISlider *)volumeSlider {
     [[NSUserDefaults standardUserDefaults] setFloat:[volumeSlider value] forKey:@"AudioOutputVolume"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
 }
 
 - (void) forceTCPChanged:(UISwitch *)tcpSwitch {
     [[NSUserDefaults standardUserDefaults] setBool:[tcpSwitch isOn] forKey:@"NetworkForceTCP"];
+    [[MUConnectionController sharedController] setForceTCP:tcpSwitch.isOn];
 }
 
 @end

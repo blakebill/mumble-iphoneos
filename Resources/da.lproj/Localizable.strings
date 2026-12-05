@@ -16,9 +16,9 @@
 "1 attachment" = "1 vedhæftning";
 "1 image" = "1 billede";
 "1 member" = "1 deltager";
-"16 kbit/s, 60 ms audio per packet" = "16 kbit/s, 60 ms lyd pr. pakke";
-"40 kbit/s, 20 ms audio per packet" = "40 kbit/s, 20 ms lyd pr. pakke";
-"72 kbit/s, 10 ms audio per packet" = "72 kbit/s, 10 ms lyd pr. pakke";
+"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 40 ms lyd pr. pakke";
+"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 20 ms lyd pr. pakke";
+"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 20 ms lyd pr. pakke";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "Et certifikat identificerer dig over for servere. Opret et nyt, eller importer din eksisterende identitet.";
 "A certificate is needed to connect to this server" = "Serveren kræver at du forbinder med et certifikat";
 "A certificate with the same name already exist." = "Et certifikat med det navn eksisterer allerede.";
@@ -74,7 +74,6 @@
 "Create" = "Opret";
 "Current Certificate" = "Aktuelt certifikat";
 "Current Channel" = "Nuværende kanal";
-"Custom" = "Tilpasset";
 "Delete" = "Slet";
 "Delete Certificate Chain" = "Sletning af certifikatkæde";
 "Delete Favourite" = "Slet favorit";
@@ -277,7 +276,7 @@
 "Voice Activity" = "Stemmeaktivering";
 "Voice Activity Help" = "Hjælp til stemmeaktivering";
 "Voice Isolation" = "Stemmeisolering";
-"Voice Processing" = "Talebehandling";
+"Original Sound" = "Originallyd";
 "Website" = "Webside";
 "Welcome" = "Velkommen";
 "Welcome Message" = "Velkomstbesked";
@@ -291,7 +290,7 @@
 "You were banned" = "Du blev bandlyst fra serveren";
 "You were kicked" = "Du blev sparket ud af serveren";
 "Your certificate" = "Dit certifikat";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS håndterer ekkoreduktion, støjreduktion og mikrofonens lydniveau. Du kan vælge en mikrofontilstand, før du opretter forbindelse. Tilgængeligheden afhænger af din enhed og lydforbindelse.";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "Bruger iOS-opkaldsbehandling til ekkoreduktion, støjreduktion og mikrofonniveau. Slå “Originallyd” til for fyldigere lydkvalitet, eller vælg en mikrofontilstand, før du opretter forbindelse.";
 "—" = "—";
 "Quick Connect" = "Hurtig forbindelse";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "Privatlivspolitik";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "Skift server?";
+"Disconnect from the current server and connect to %@?" = "Afbryd forbindelsen til den aktuelle server og opret forbindelse til %@?";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "Vælg højttaler, øresnegl eller Bluetooth-lydenhed";
+"Toggle Mute" = "Slå mikrofon til/fra";
+"Toggle Deafen" = "Slå lyd til/fra";
+"Hold Time" = "Holdetid";
+"%d ms" = "%d ms";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "Svar";
+"Replying to %@" = "Svarer %@";
+"Direct Message" = "Direkte besked";
+"View Image" = "Vis billede";
+"Open Link" = "Åbn link";
+"Send with Effect" = "Send med effekt";
+"Slam" = "Smæk";
+"Gentle" = "Blidt";
+"Invisible Ink" = "Usynligt blæk";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "Bluetooth-mikrofon";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "Hold Bluetooth-mikrofon slået fra for at bruge iPhone-mikrofonen sammen med Bluetooth-lyd i høj kvalitet.";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "Optager fuldbåndslyd fra iPhone-mikrofonsystemet uden opkaldsfiltrering og bruger hardware-ekkoreduktion på understøttede enheder. Slå fra i støjende omgivelser, eller hvis der opstår ekko.";
+"Hardware Echo Cancellation: Active" = "Hardware-ekkoreduktion: Aktiv";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware-ekkoreduktion: Inaktiv (hovedtelefoner anbefales)";
+"Hardware Echo Cancellation: Available on built-in speaker" = "Hardware-ekkoreduktion: Tilgængelig på indbygget højttaler";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware-ekkoreduktion: Ikke tilgængelig på denne enhed (hovedtelefoner anbefales)";

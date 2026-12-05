@@ -86,8 +86,8 @@ NSString * const MUPublicServerListDidUpdateNotification = @"MUPublicServerListD
     _countryServers = [[NSMutableDictionary alloc] init];
     _seenServers = [[NSMutableSet alloc] init];
 
-    // The bundled snapshot and the current public list each omit servers the other has.
-    for (NSData *data in @[ [self bundledListData] ?: [NSData data], [self downloadedListData] ?: [NSData data] ]) {
+    // Prefer the live downloaded public list over the bundled fallback snapshot when deduplicating.
+    for (NSData *data in @[ [self downloadedListData] ?: [NSData data], [self bundledListData] ?: [NSData data] ]) {
         if (![MUPublicServerList dataLooksLikeServerList:data]) {
             continue;
         }
@@ -123,14 +123,19 @@ NSString * const MUPublicServerListDidUpdateNotification = @"MUPublicServerListD
 
         NSMutableArray *countries = [NSMutableArray arrayWithCapacity:[countryCodes count]];
         for (NSString *countryKey in countryCodes) {
-            NSArray *countryServerList = [_countryServers objectForKey:countryKey];
+            NSString *scopedKey = [NSString stringWithFormat:@"%@:%@", key, countryKey];
+            NSArray *countryServerList = [_countryServers objectForKey:scopedKey];
             if (countryServerList.count == 0) {
                 continue;
             }
             NSString *countryName = [displayLocale displayNameForKey:NSLocaleCountryCode value:countryKey] ?: countryKey;
             [countries addObject:@{ @"name": countryName, @"servers": countryServerList }];
         }
-        [_modelCountries addObject:countries];
+        if (countries.count > 0) {
+            [_modelCountries addObject:countries];
+        } else {
+            [_modelContinents removeLastObject];
+        }
     }
 
     _continentCountries = nil;
@@ -150,7 +155,7 @@ NSString * const MUPublicServerListDidUpdateNotification = @"MUPublicServerListD
         if (host.length == 0 || port.length == 0) {
             return;
         }
-        NSString *identity = [NSString stringWithFormat:@"%@:%@", host, port];
+        NSString *identity = [NSString stringWithFormat:@"%@:%@", host.lowercaseString, port];
         if ([_seenServers containsObject:identity]) {
             return;
         }
@@ -159,25 +164,22 @@ NSString * const MUPublicServerListDidUpdateNotification = @"MUPublicServerListD
             countryCode = @"??";
         }
         if (countryCode) {
-            // Get server array for this particular country
-            NSMutableArray *array = [_countryServers objectForKey:countryCode];
-            if (array == nil) {
-                // No array available. Create a new one.
-                array = [NSMutableArray arrayWithCapacity:50];
-                [_countryServers setObject:array forKey:countryCode];
-            }
-            // Add attribute dict to server array.
-            [array addObject:attributeDict];
-
             // Extract the continent code of the country
             NSString *continentCode = [attributeDict objectForKey:@"continent_code"];
             if (continentCode.length == 0) {
                 continentCode = @"nil";
             }
+            NSString *scopedKey = [NSString stringWithFormat:@"%@:%@", continentCode, countryCode];
+            NSMutableArray *array = [_countryServers objectForKey:scopedKey];
+            if (array == nil) {
+                array = [NSMutableArray arrayWithCapacity:50];
+                [_countryServers setObject:array forKey:scopedKey];
+            }
+            [array addObject:attributeDict];
+
             // Get our country set from our continent -> countries mapping
             NSMutableSet *countries = [_continentCountries objectForKey:continentCode];
             if (countries == nil) {
-                // No set for continent? Create a new one.
                 countries = [NSMutableSet setWithCapacity:100];
                 [_continentCountries setObject:countries forKey:continentCode];
             }

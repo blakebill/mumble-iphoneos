@@ -16,6 +16,18 @@ xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.1 \
     -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework UIKit -framework Foundation \
     -I "$root/Source/Classes" -I "$root/Source/LibMumble" "$root/Tests/Duo/MUDuoLayoutTests.m" -o "$fixture/MUDuoLayoutTests.dylib"
 cp -R "$app" "$fixture/Mumble.app"
+python3 - "$fixture/Mumble.app" "$bundle" <<'PY'
+import plistlib,sys
+from pathlib import Path
+appex_plist=Path(sys.argv[1])/'PlugIns'/'MumbleWidgets.appex'/'Info.plist'
+if appex_plist.exists():
+    info=plistlib.loads(appex_plist.read_bytes())
+    info['CFBundleIdentifier']=f'{sys.argv[2]}.widgets'
+    appex_plist.write_bytes(plistlib.dumps(info))
+PY
+if [[ -d "$fixture/Mumble.app/PlugIns/MumbleWidgets.appex" ]]; then
+    codesign --force --sign - "$fixture/Mumble.app/PlugIns/MumbleWidgets.appex" >/dev/null 2>&1 || true
+fi
 xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
 xcrun simctl install "$device" "$fixture/Mumble.app"
 container="$(xcrun simctl get_app_container "$device" "$bundle" data)"

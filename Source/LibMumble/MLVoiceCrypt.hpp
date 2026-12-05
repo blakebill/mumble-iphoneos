@@ -42,7 +42,8 @@ public:
         if (decryptor.decrypt(plain,packet.subspan(4),packet.subspan(1,3))!=plain.size()) return {};
         history[low]=candidate; seen[low]=true;
         if (!late) receiveNonce=candidate;
-        ++good; if (late) ++latePackets; else lost+=static_cast<uint32_t>(diff-1);
+        // A late packet was previously counted as lost when its successor arrived.
+        ++good; if (late) { ++latePackets; if (lost) --lost; } else lost+=static_cast<uint32_t>(diff-1);
         return plain;
     }
     bool valid=false;

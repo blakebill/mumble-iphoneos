@@ -77,23 +77,40 @@ for identifier, obj in objects.items():
         assert obj.get('children'), f'Empty project group: {obj.get("name", identifier)}'
 
 app = next(v for v in objects.values() if v['isa'] == 'PBXNativeTarget' and v['name'] == 'Mumble')
+targets = [v for v in objects.values() if v['isa'] == 'PBXNativeTarget']
 compiled = set()
+swift_compiled = set()
 packaged = set()
 for phase in app['buildPhases']:
     kind = objects[phase]['isa']
     for build_file in objects[phase]['files']:
         ref = objects[build_file]['fileRef']
         if kind == 'PBXSourcesBuildPhase':
-            compiled.add(files[ref])
+            path = files[ref]
+            if path.suffix == '.swift':
+                swift_compiled.add(path)
+            else:
+                compiled.add(path)
         elif kind == 'PBXResourcesBuildPhase':
             if objects[ref]['isa'] == 'PBXVariantGroup':
                 packaged.update(files[child] for child in objects[ref]['children'])
             else:
                 packaged.add(files[ref])
+for target in targets:
+    if target is app:
+        continue
+    for phase in target['buildPhases']:
+        if objects[phase]['isa'] == 'PBXSourcesBuildPhase':
+            for build_file in objects[phase]['files']:
+                path = files[objects[build_file]['fileRef']]
+                if path.suffix == '.swift':
+                    swift_compiled.add(path)
 source_files = {p.resolve() for p in (ROOT / 'Source').rglob('*') if p.suffix in ('.m', '.mm')}
+swift_files = {p.resolve() for p in (ROOT / 'Source').rglob('*.swift')}
 assert compiled == source_files, f'Uncompiled or obsolete source: {sorted(compiled ^ source_files)}'
+assert swift_compiled == swift_files, f'Uncompiled or obsolete Swift source: {sorted(swift_compiled ^ swift_files)}'
 for path in (ROOT / 'Resources').rglob('*'):
     if path.is_file() and path.name not in ('README', 'Mumble-Translations-LICENSE.txt', '.DS_Store'):
         # The layered icon is compiled as one document, including its SVG/JSON.
         assert path.resolve() in packaged or any(parent in packaged for parent in path.resolve().parents), f'Unpackaged resource: {path}'
-print(f'PASS project: {len(objects)} valid objects, {len(compiled)} app sources, {len(packaged)} packaged resources')
+print(f'PASS project: {len(objects)} valid objects, {len(compiled)} app sources, {len(swift_compiled)} swift sources, {len(packaged)} packaged resources')

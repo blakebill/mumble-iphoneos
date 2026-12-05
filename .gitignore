@@ -1,6 +1,7 @@
 build/*
 /MumbleKit/
 /Distribution/
+/Docs/todo*.md
 /Dependencies/Generated/
 .DS_Store
 *.pbxuser

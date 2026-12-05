@@ -8,7 +8,6 @@
 }
 - (instancetype)init { if ((self=[super init])) { _userId=-1; _userName=@""; } return self; }
 - (BOOL)isAuthenticated { return _userId >= 0; }
-- (BOOL)isFriend { return NO; }
 @end
 @implementation MLChannel
 - (instancetype)init {
@@ -46,7 +45,6 @@ static NSString *MLEscape(NSString *text) {
     message->_html=[MLEscape(message->_plain) stringByReplacingOccurrencesOfString:@"\n" withString:@"<br/>"];
     message->_links=@[]; message->_images=@[]; return message;
 }
-+ (instancetype)messageWithString:(NSString *)text { return [self messageWithHTML:text]; }
 + (instancetype)messageWithHTML:(NSString *)html {
     MLTextMessage *message=[self new]; message->_html=[html copy] ?: @"";
     NSMutableArray *links=[NSMutableArray array], *images=[NSMutableArray array];
@@ -57,11 +55,12 @@ static NSString *MLEscape(NSString *text) {
         if ([tag.lowercaseString isEqual:@"img"]) [images addObject:value]; else [links addObject:value];
     }
     message->_links=links; message->_images=images;
-    NSString *text=[message->_html stringByReplacingOccurrencesOfString:@"(?i)<br\\s*/?>|</p\\s*>" withString:@"\n" options:NSRegularExpressionSearch range:NSMakeRange(0,message->_html.length)];
+    NSString *text=[message->_html stringByReplacingOccurrencesOfString:@"(?is)<(style|head)\\b[^>]*>.*?</\\1\\s*>" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0,message->_html.length)];
+    text=[text stringByReplacingOccurrencesOfString:@"(?i)<br\\s*/?>|</p\\s*>" withString:@"\n" options:NSRegularExpressionSearch range:NSMakeRange(0,text.length)];
     text=[text stringByReplacingOccurrencesOfString:@"<[^>]*>" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0,text.length)];
     NSDictionary *entities=@{@"&lt;":@"<", @"&gt;":@">", @"&quot;":@"\"", @"&apos;":@"'", @"&nbsp;":@" "};
     for (NSString *entity in entities) text=[text stringByReplacingOccurrencesOfString:entity withString:entities[entity]];
-    message->_plain=[text stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
+    message->_plain=[[text stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
     return message;
 }
 - (NSString *)plainTextString { return _plain; }
@@ -70,10 +69,26 @@ static NSString *MLEscape(NSString *text) {
 - (NSArray *)embeddedImages { return _images; }
 @end
 
-@implementation MLVersion { NSString *_release; }
+@implementation MLVersion {
+    NSString *_release;
+    NSString *_osName;
+    NSString *_osVersion;
+}
 + (instancetype)sharedVersion { static MLVersion *version; static dispatch_once_t once; dispatch_once(&once, ^{ version=[self new]; }); return version; }
-- (void)setOverrideReleaseString:(NSString *)release { _release=[release copy]; }
-- (NSString *)releaseString { return _release ?: @"Mumble iOS (libmumble)"; }
+- (void)setOverrideReleaseString:(NSString *)release { @synchronized(self) { _release=[release copy]; } }
+- (NSString *)releaseString { @synchronized(self) { return _release.length ? _release : @"Mumble iOS (libmumble)"; } }
+- (void)setOverrideOSName:(NSString *)osName { @synchronized(self) { _osName=[osName copy]; } }
+- (NSString *)osName { @synchronized(self) { return _osName.length ? _osName : @"iOS"; } }
+- (void)setOverrideOSVersion:(NSString *)osVersion { @synchronized(self) { _osVersion=[osVersion copy]; } }
+- (NSString *)osVersion {
+    @synchronized(self) {
+        if (_osVersion.length) return _osVersion;
+        NSOperatingSystemVersion v=NSProcessInfo.processInfo.operatingSystemVersion;
+        return v.patchVersion>0
+            ? [NSString stringWithFormat:@"%ld.%ld.%ld",(long)v.majorVersion,(long)v.minorVersion,(long)v.patchVersion]
+            : [NSString stringWithFormat:@"%ld.%ld",(long)v.majorVersion,(long)v.minorVersion];
+    }
+}
 @end
 @implementation MLServices
 + (NSString *)regionalServerList { return @"https://publist.mumble.info/v1/list"; }
@@ -168,8 +183,19 @@ static NSString *MLEscape(NSString *text) {
             MLChannel *channel=_channels[@(message.channel_id())]; if (!channel) return;
             [channel.parent.childStorage removeObject:channel];
             for (MLChannel *link in channel.linkStorage.copy) [link.linkStorage removeObject:channel];
-            for (MLChannel *child in channel.childStorage.copy) { child.parent=self.rootChannel; [self.rootChannel.childStorage addObject:child]; }
-            for (MLUser *user in channel.userStorage.copy) { user.channel=self.rootChannel; [self.rootChannel.userStorage addObject:user]; }
+            [channel.linkStorage removeAllObjects];
+            for (MLChannel *child in channel.childStorage.copy) {
+                [channel.childStorage removeObject:child];
+                child.parent=self.rootChannel;
+                if (![self.rootChannel.childStorage containsObject:child]) [self.rootChannel.childStorage addObject:child];
+                MLNotify(serverModel:channelMoved:, serverModel:self channelMoved:child);
+            }
+            for (MLUser *user in channel.userStorage.copy) {
+                [channel.userStorage removeObject:user];
+                user.channel=self.rootChannel;
+                if (![self.rootChannel.userStorage containsObject:user]) [self.rootChannel.userStorage addObject:user];
+                MLNotify(serverModel:userMoved:toChannel:fromChannel:byUser:, serverModel:self userMoved:user toChannel:self.rootChannel fromChannel:channel byUser:nil);
+            }
             [_channels removeObjectForKey:@(message.channel_id())]; MLNotify(serverModel:channelRemoved:, serverModel:self channelRemoved:channel); break;
         }
         case mumble::tcp::Message::Type::UserState: {
@@ -179,7 +205,7 @@ static NSString *MLEscape(NSString *text) {
                 user=[MLUser new]; user.session=message.session(); user.audioModel=self; _users[@(message.session())]=user;
                 [[MLAudio sharedAudio] setUserLocalMuted:NO session:user.session connection:_connection];
             }
-            MLUser *actor=_users[@(message.actor())];
+            MLUser *actor=message.has_actor() ? _users[@(message.actor())] : nil;
             if (message.has_name()) { user.userName=MLString(message.name()); MLNotify(serverModel:userRenamed:, serverModel:self userRenamed:user); }
             if (message.has_hash()) user.userHash=MLString(message.hash());
             if (message.has_user_id()) { user.userId=message.user_id(); MLNotify(serverModel:userAuthenticatedStateChanged:, serverModel:self userAuthenticatedStateChanged:user); }
@@ -235,15 +261,55 @@ static NSString *MLEscape(NSString *text) {
         }
         case mumble::tcp::Message::Type::TextMessage: {
             MumbleTCP::TextMessage message; if (!message.ParseFromArray(data.bytes,(int)data.length)) return;
-            MLUser *sender=_users[@(message.actor())]; MLTextMessage *text=[MLTextMessage messageWithHTML:MLString(message.message())];
+            MLUser *sender=message.has_actor() ? _users[@(message.actor())] : nil; MLTextMessage *text=[MLTextMessage messageWithHTML:MLString(message.message())];
             MLNotify(serverModel:textMessageReceived:fromUser:, serverModel:self textMessageReceived:text fromUser:sender); break;
         }
         case mumble::tcp::Message::Type::PermissionDenied: {
             MumbleTCP::PermissionDenied message; if (!message.ParseFromArray(data.bytes,(int)data.length)) return;
-            if (message.type()==MumbleTCP::PermissionDenied::Permission) MLNotify(serverModel:permissionDenied:forUser:inChannel:, serverModel:self permissionDenied:(MLPermission)message.permission() forUser:self->_users[@(message.session())] inChannel:self->_channels[@(message.channel_id())]);
-            else if (message.type()==MumbleTCP::PermissionDenied::MissingCertificate) MLNotify(serverModel:missingCertificateErrorForUser:, serverModel:self missingCertificateErrorForUser:self->_users[@(message.session())]);
-            else if (message.type()==MumbleTCP::PermissionDenied::UserName) MLNotify(serverModel:invalidUsernameErrorForName:, serverModel:self invalidUsernameErrorForName:MLString(message.name()));
-            else MLNotify(serverModel:permissionDeniedForReason:, serverModel:self permissionDeniedForReason:MLString(message.reason())); break;
+            switch (message.type()) {
+                case MumbleTCP::PermissionDenied::Permission: {
+                    MLUser *targetUser=message.has_session() ? self->_users[@(message.session())] : nil;
+                    MLChannel *targetChannel=message.has_channel_id() ? self->_channels[@(message.channel_id())] : nil;
+                    MLNotify(serverModel:permissionDenied:forUser:inChannel:, serverModel:self permissionDenied:(MLPermission)message.permission() forUser:targetUser inChannel:targetChannel);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::SuperUser: {
+                    MLNotify(serverModelModifySuperUserError:, serverModelModifySuperUserError:self);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::ChannelName: {
+                    MLNotify(serverModelInvalidChannelNameError:, serverModelInvalidChannelNameError:self);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::TextTooLong: {
+                    MLNotify(serverModelTextMessageTooLongError:, serverModelTextMessageTooLongError:self);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::TemporaryChannel: {
+                    MLNotify(serverModelTemporaryChannelError:, serverModelTemporaryChannelError:self);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::MissingCertificate: {
+                    MLUser *targetUser=message.has_session() ? self->_users[@(message.session())] : nil;
+                    MLNotify(serverModel:missingCertificateErrorForUser:, serverModel:self missingCertificateErrorForUser:targetUser);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::UserName: {
+                    NSString *name=(message.has_name() && !message.name().empty()) ? MLString(message.name()) : nil;
+                    MLNotify(serverModel:invalidUsernameErrorForName:, serverModel:self invalidUsernameErrorForName:name);
+                    break;
+                }
+                case MumbleTCP::PermissionDenied::ChannelFull: {
+                    MLNotify(serverModelChannelFullError:, serverModelChannelFullError:self);
+                    break;
+                }
+                default: {
+                    NSString *reason=(message.has_reason() && !message.reason().empty()) ? MLString(message.reason()) : nil;
+                    MLNotify(serverModel:permissionDeniedForReason:, serverModel:self permissionDeniedForReason:reason);
+                    break;
+                }
+            }
+            break;
         }
         default: break;
     }
@@ -309,10 +375,12 @@ static NSString *MLEscape(NSString *text) {
 - (void)sendTextMessage:(MLTextMessage *)message toUser:(MLUser *)user { [self sendTextMessage:message toTreeChannels:@[] andChannels:@[] andUsers:@[user]]; }
 - (void)setAccessTokens:(NSArray *)tokens { [_connection updateAccessTokens:tokens]; }
 - (NSArray *)serverCertificates { return _connection.peerCertificates; }
-- (BOOL)serverCertificatesTrusted { return _connection.peerCertificateChainTrusted; }
 - (void)setSelfMuted:(BOOL)muted andSelfDeafened:(BOOL)deafened {
     [_connection rememberSelfMuted:muted deafened:deafened];
     MumbleTCP::UserState message; message.set_self_mute(muted || deafened); message.set_self_deaf(deafened); [_connection sendProto:message];
 }
-- (void)registerConnectedUser { MumbleTCP::UserState message; message.set_session((uint32_t)_connectedUser.session); message.set_user_id(0); [_connection sendProto:message]; }
+- (void)registerConnectedUser {
+    if (!_connectedUser) return;
+    MumbleTCP::UserState message; message.set_session((uint32_t)_connectedUser.session); message.set_user_id(0); [_connection sendProto:message];
+}
 @end

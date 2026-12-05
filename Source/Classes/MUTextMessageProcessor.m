@@ -4,64 +4,60 @@
 
 #import "MUTextMessageProcessor.h"
 
+static NSString *MUEscapeHTMLTextChunk(NSString *chunk) {
+    if (!chunk.length) return @"";
+    NSString *escaped = [chunk stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
+    return [escaped stringByReplacingOccurrencesOfString:@"\n" withString:@"<br/>"];
+}
+
+static NSString *MUEscapeHTMLURLString(NSString *urlString) {
+    if (!urlString.length) return @"";
+    NSString *escaped = [urlString stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@"\"" withString:@"&quot;"];
+    escaped = [escaped stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+    return [escaped stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
+}
+
 @implementation MUTextMessageProcessor
 
 // processedHTMLFromPlainTextMessage converts the plain text-formatted text message
 // in plain to a HTML message that can be sent to another Mumble client.
 + (NSString *) processedHTMLFromPlainTextMessage:(NSString *)plain {
-    // First, ensure that the plain text string doesn't already contain HTML tags.
-    // Replace > with &lt; and < with &gt;
-    NSString *str = [plain stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
-    str = [str stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
-    
-    // Use NSDataDetectors to detect any links in the message and
-    // automatically convert them to <a>-tags.
-    NSError *err = nil;
-    NSDataDetector *linkDetector = [NSDataDetector dataDetectorWithTypes:(NSTextCheckingTypeLink &NSTextCheckingAllSystemTypes) error:&err];
-    if (err == nil && linkDetector != nil) {
-        NSMutableString *output = [NSMutableString stringWithCapacity:[str length]*2];
-        NSArray *matches = [linkDetector matchesInString:str options:0 range:NSMakeRange(0, [str length])];
+    if (!plain) return nil;
+    if (plain.length == 0) return @"<p></p>";
+
+    static NSDataDetector *linkDetector;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        linkDetector = [NSDataDetector dataDetectorWithTypes:NSTextCheckingTypeLink error:nil];
+    });
+
+    if (linkDetector != nil) {
+        NSMutableString *output = [NSMutableString stringWithCapacity:plain.length * 2 + 8];
+        NSArray<NSTextCheckingResult *> *matches = [linkDetector matchesInString:plain options:0 range:NSMakeRange(0, plain.length)];
         NSUInteger lastIndex = 0;
-        
+
         [output appendString:@"<p>"];
-
         for (NSTextCheckingResult *match in matches) {
-            NSRange urlRange = [match range];
-            NSRange beforeUrlRange = NSMakeRange(lastIndex, urlRange.location-lastIndex);
+            NSRange urlRange = match.range;
+            if (urlRange.location < lastIndex) continue;
+            NSString *beforeURL = [plain substringWithRange:NSMakeRange(lastIndex, urlRange.location - lastIndex)];
+            [output appendString:MUEscapeHTMLTextChunk(beforeURL)];
 
-            // Extract the string that is in front of the URL part and output
-            // it to 'output'.
-            NSString *beforeURL = [str substringWithRange:beforeUrlRange];
-            if (beforeURL == nil) {
-                return nil;
-            }
-            [output appendString:beforeURL];
-            
-            // Extract the URL and format it as a HTML a-tag.
-            NSString *url = [str substringWithRange:urlRange];
-            NSString *anchor = [NSString stringWithFormat:@"<a href=\"%@\">%@</a>", url, url];
-            if (anchor == nil) {
-                return nil;
-            }
-            [output appendString:anchor];
-
-            // Update the lastIndex to keep track of 
-            lastIndex = urlRange.location + urlRange.length;
+            NSString *rawURL = [plain substringWithRange:urlRange];
+            NSString *safeURL = MUEscapeHTMLURLString(rawURL);
+            [output appendFormat:@"<a href=\"%@\">%@</a>", safeURL, safeURL];
+            lastIndex = NSMaxRange(urlRange);
         }
-
-        // Ensure that any remaining parts of the string are added to the output buffer.
-        NSString *lastChunk = [str substringWithRange:NSMakeRange(lastIndex, [str length]-lastIndex)];
-        if (lastChunk == nil) {
-            return nil;
-        }
-        [output appendString:lastChunk];
-
+        NSString *lastChunk = [plain substringWithRange:NSMakeRange(lastIndex, plain.length - lastIndex)];
+        [output appendString:MUEscapeHTMLTextChunk(lastChunk)];
         [output appendString:@"</p>"];
-
         return output;
     }
-    
-    return [NSString stringWithFormat:@"<p>%@</p>", str];
+
+    return [NSString stringWithFormat:@"<p>%@</p>", MUEscapeHTMLTextChunk(plain)];
 }
 
 @end

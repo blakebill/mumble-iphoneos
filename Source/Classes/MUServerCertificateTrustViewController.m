@@ -3,20 +3,13 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-#import "MLClient.h"
-
 #import "MUServerCertificateTrustViewController.h"
-#import "MUDatabase.h"
 
 @interface MUServerCertificateTrustViewController () {
-    NSArray                                             *_certChain;
-    id<MUServerCertificateTrustViewControllerProtocol>  _delegate;
+    __weak id<MUServerCertificateTrustViewControllerProtocol> _delegate;
+    BOOL _notifiedDismiss;
 }
 @end
-
-// This is the modal view controller that's shown to the user
-// when iOS doesn't trsut the certificate chain of the server,
-// and the user picks "Show Certificates"
 
 @implementation MUServerCertificateTrustViewController
 
@@ -32,6 +25,7 @@
     [super viewWillAppear:animated];
     MUConfigureTable(self.tableView);
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.navigationController.presentationController.delegate = self;
 
     UIBarButtonItem *dismissButton = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Dismiss", nil)
                                                                       style:UIBarButtonItemStylePlain
@@ -43,9 +37,20 @@
 #pragma mark -
 #pragma mark Actions
 
-- (void) dismissClicked:(id)sender {
-    [self dismissViewControllerAnimated:YES completion:nil];
+- (void)notifyDismissalOnce {
+    if (_notifiedDismiss) return;
+    _notifiedDismiss = YES;
     [_delegate serverCertificateTrustViewControllerDidDismiss:self];
+}
+
+- (void) dismissClicked:(id)sender {
+    [self dismissViewControllerAnimated:YES completion:^{
+        [self notifyDismissalOnce];
+    }];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self notifyDismissalOnce];
 }
 
 @end

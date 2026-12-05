@@ -4,7 +4,6 @@
 
 #import "MULanServerListController.h"
 #import "MUInterface.h"
-#import "MUServerRootViewController.h"
 #import "MUFavouriteServer.h"
 #import "MUFavouriteServerEditViewController.h"
 #import "MUServerCell.h"
@@ -12,17 +11,205 @@
 #import "MUFavouriteServerListController.h"
 #import "MUConnectionController.h"
 
-static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
-    return [[arg1 name] localizedStandardCompare:[arg2 name]];
-} 
+#import <Network/Network.h>
+#import <dns_sd.h>
 
-@interface MULanServerListController () <NSNetServiceBrowserDelegate, NSNetServiceDelegate> {
-    NSNetServiceBrowser  *_browser;
-    NSMutableArray       *_netServices;
+@interface MULanServer ()
+@property(nonatomic, copy, readwrite, nullable) NSString *hostName;
+@property(nonatomic, readwrite) NSInteger port;
+@property(nonatomic, copy, nullable) NSString *serviceKey;
+@property(nonatomic, copy, nullable) NSString *serviceType;
+@property(nonatomic, copy, nullable) NSString *serviceDomain;
+@end
+
+@implementation MULanServer
+
+- (instancetype)initWithName:(NSString *)name hostName:(NSString *)hostName port:(NSInteger)port {
+    if ((self = [super init])) {
+        _name = [name copy] ?: @"";
+        _hostName = [hostName copy];
+        _port = port;
+    }
+    return self;
+}
+
+@end
+
+@interface MULanServiceResolver : NSObject
+- (instancetype)initWithName:(NSString *)name
+                        type:(NSString *)type
+                      domain:(NSString *)domain
+                       queue:(dispatch_queue_t)queue
+                  completion:(void (^)(NSString * _Nullable hostName, NSInteger port))completion;
+- (void)start;
+- (void)cancel;
+@end
+
+@implementation MULanServiceResolver {
+    NSString *_name;
+    NSString *_type;
+    NSString *_domain;
+    dispatch_queue_t _queue;
+    void (^_completion)(NSString * _Nullable hostName, NSInteger port);
+    DNSServiceRef _sdRef;
+    dispatch_source_t _timer;
+    BOOL _active;
+    BOOL _cancelled;
+}
+
+static void MULanResolveCallback(DNSServiceRef sdRef,
+                                 DNSServiceFlags flags,
+                                 uint32_t interfaceIndex,
+                                 DNSServiceErrorType errorCode,
+                                 const char *fullname,
+                                 const char *hosttarget,
+                                 uint16_t port,
+                                 uint16_t txtLen,
+                                 const unsigned char *txtRecord,
+                                 void *context);
+
+- (instancetype)initWithName:(NSString *)name
+                        type:(NSString *)type
+                      domain:(NSString *)domain
+                       queue:(dispatch_queue_t)queue
+                  completion:(void (^)(NSString * _Nullable hostName, NSInteger port))completion {
+    if ((self = [super init])) {
+        _name = [name copy];
+        _type = [type copy];
+        _domain = [domain copy];
+        _queue = queue;
+        _completion = [completion copy];
+    }
+    return self;
+}
+
+- (void)start {
+    dispatch_async(_queue, ^{
+        if (self->_cancelled || self->_active) return;
+        DNSServiceRef sdRef = NULL;
+        void *retainedSelf = (void *)CFBridgingRetain(self);
+        DNSServiceErrorType err = DNSServiceResolve(&sdRef,
+                                                    0,
+                                                    kDNSServiceInterfaceIndexAny,
+                                                    self->_name.UTF8String,
+                                                    self->_type.UTF8String,
+                                                    self->_domain.UTF8String,
+                                                    MULanResolveCallback,
+                                                    retainedSelf);
+        if (err != kDNSServiceErr_NoError || !sdRef) {
+            if (sdRef) DNSServiceRefDeallocate(sdRef);
+            void (^completion)(NSString * _Nullable, NSInteger) = self->_completion;
+            self->_completion = nil;
+            if (!self->_cancelled && completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, 0); });
+            }
+            CFRelease((CFTypeRef)retainedSelf);
+            return;
+        }
+        if (DNSServiceSetDispatchQueue(sdRef, self->_queue) != kDNSServiceErr_NoError) {
+            DNSServiceRefDeallocate(sdRef);
+            void (^completion)(NSString * _Nullable, NSInteger) = self->_completion;
+            self->_completion = nil;
+            if (!self->_cancelled && completion) {
+                dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, 0); });
+            }
+            CFRelease((CFTypeRef)retainedSelf);
+            return;
+        }
+        self->_sdRef = sdRef;
+        self->_active = YES;
+        self->_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self->_queue);
+        dispatch_source_set_timer(self->_timer, dispatch_time(DISPATCH_TIME_NOW, 10LL * NSEC_PER_SEC), DISPATCH_TIME_FOREVER, 250LL * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(self->_timer, ^{
+            [self teardownOnQueueWithHost:nil port:0 notify:YES];
+        });
+        dispatch_resume(self->_timer);
+    });
+}
+
+- (void)cancel {
+    dispatch_async(_queue, ^{
+        self->_cancelled = YES;
+        [self teardownOnQueueWithHost:nil port:0 notify:NO];
+    });
+}
+
+- (void)teardownOnQueueWithHost:(NSString *)host port:(NSInteger)port notify:(BOOL)notify {
+    if (!_active) return;
+    _active = NO;
+    void (^completion)(NSString * _Nullable, NSInteger) = _completion;
+    _completion = nil;
+    if (_timer) {
+        dispatch_source_cancel(_timer);
+        _timer = nil;
+    }
+    if (_sdRef) {
+        DNSServiceRefDeallocate(_sdRef);
+        _sdRef = NULL;
+    }
+    if (notify && !_cancelled && completion) {
+        NSString *resolvedHost = [host copy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(resolvedHost, port);
+        });
+    }
+    CFRelease((__bridge CFTypeRef)self);
+}
+
+static void MULanResolveCallback(DNSServiceRef sdRef,
+                                 DNSServiceFlags flags,
+                                 uint32_t interfaceIndex,
+                                 DNSServiceErrorType errorCode,
+                                 const char *fullname,
+                                 const char *hosttarget,
+                                 uint16_t port,
+                                 uint16_t txtLen,
+                                 const unsigned char *txtRecord,
+                                 void *context) {
+    (void)sdRef;
+    (void)flags;
+    (void)interfaceIndex;
+    (void)fullname;
+    (void)txtLen;
+    (void)txtRecord;
+    MULanServiceResolver *resolver = (__bridge MULanServiceResolver *)context;
+    if (errorCode != kDNSServiceErr_NoError || !hosttarget) {
+        [resolver teardownOnQueueWithHost:nil port:0 notify:YES];
+        return;
+    }
+    NSString *host = [NSString stringWithUTF8String:hosttarget];
+    if (host.length > 1 && [host hasSuffix:@"."]) {
+        host = [host substringToIndex:host.length - 1];
+    }
+    NSInteger hostPort = (NSInteger)ntohs(port);
+    if (host.length && hostPort > 0) {
+        [resolver teardownOnQueueWithHost:host port:hostPort notify:YES];
+    } else {
+        [resolver teardownOnQueueWithHost:nil port:0 notify:YES];
+    }
+}
+
+@end
+
+static NSString *MULanServiceKey(NSString *name, NSString *type, NSString *domain) {
+    return [@[name ?: @"", type ?: @"", domain ?: @""] componentsJoinedByString:@"\x1f"];
+}
+
+static NSComparisonResult MULanServerSort(MULanServer *a, MULanServer *b, void *context) {
+    (void)context;
+    return [a.name localizedStandardCompare:b.name];
+}
+
+@interface MULanServerListController () {
+    nw_browser_t _browser;
+    dispatch_queue_t _resolveQueue;
+    NSMutableArray<MULanServer *> *_servers;
+    NSMutableDictionary<NSString *, MULanServiceResolver *> *_resolvers;
     BOOL _browsing, _discoveryFailed;
+    NSUInteger _discoveryGeneration;
     __weak UIViewController *_actionPresenter;
 }
-- (void)presentAddAsFavouriteDialogForServer:(NSNetService *)netService fromViewController:(UIViewController *)parent;
+- (void)presentAddAsFavouriteDialogForServer:(MULanServer *)server fromViewController:(UIViewController *)parent;
 @end
 
 @implementation MULanServerListController
@@ -32,7 +219,9 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
 
 - (id) init {
     if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        _netServices = [[NSMutableArray alloc] init];
+        _servers = [[NSMutableArray alloc] init];
+        _resolvers = [[NSMutableDictionary alloc] init];
+        _resolveQueue = dispatch_queue_create("com.rubycore.mumble.bonjour-resolve", DISPATCH_QUEUE_SERIAL);
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appEnteredBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appBecameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
@@ -44,10 +233,7 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
 - (void) viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [[self navigationItem] setTitle:NSLocalizedString(@"LAN Servers", nil)];
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
 }
 
 - (void) viewDidAppear:(BOOL)animated {
@@ -62,17 +248,18 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    [_browser stop];
-    _browser.delegate = nil;
-    [_browser removeFromRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
-    for (NSNetService *service in _netServices) {
-        service.delegate = nil;
-        [service stop];
-        [service removeFromRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
+    ++_discoveryGeneration;
+    if (_browser) {
+        nw_browser_cancel(_browser);
+        _browser = nil;
     }
+    for (MULanServiceResolver *resolver in _resolvers.allValues) {
+        [resolver cancel];
+    }
+    [_resolvers removeAllObjects];
 }
 
-- (NSArray<NSNetService *> *)discoveredServers { return [_netServices copy]; }
+- (NSArray<MULanServer *> *)discoveredServers { return [_servers copy]; }
 - (BOOL)discoveryFailed { return _discoveryFailed; }
 - (void)appEnteredBackground:(NSNotification *)notification { [self stopDiscovery]; }
 - (void)appBecameActive:(NSNotification *)notification {
@@ -88,63 +275,134 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
     if (_browsing) return;
     _browsing = YES;
     _discoveryFailed = NO;
-    _browser = [NSNetServiceBrowser new];
-    _browser.delegate = self;
-    [_browser scheduleInRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
-    [_netServices removeAllObjects];
+    NSUInteger generation = ++_discoveryGeneration;
+    [_servers removeAllObjects];
+    for (MULanServiceResolver *resolver in _resolvers.allValues) {
+        [resolver cancel];
+    }
+    [_resolvers removeAllObjects];
     [self notifyServersChanged];
-    [_browser searchForServicesOfType:@"_mumble._tcp" inDomain:@"local."];
+
+    nw_browse_descriptor_t descriptor = nw_browse_descriptor_create_bonjour_service("_mumble._tcp", "local.");
+    nw_parameters_t parameters = nw_parameters_create();
+    nw_parameters_set_include_peer_to_peer(parameters, true);
+    nw_browser_t browser = nw_browser_create(descriptor, parameters);
+    _browser = browser;
+    nw_browser_set_queue(browser, dispatch_get_main_queue());
+
+    __weak MULanServerListController *weakSelf = self;
+    nw_browser_set_state_changed_handler(browser, ^(nw_browser_state_t state, nw_error_t error) {
+        MULanServerListController *owner = weakSelf;
+        if (!owner || !owner->_browsing || owner->_discoveryGeneration != generation || owner->_browser != browser) return;
+        if (state == nw_browser_state_failed) {
+            [owner stopDiscovery];
+            owner->_discoveryFailed = YES;
+            [owner notifyServersChanged];
+        } else if (state == nw_browser_state_waiting && error &&
+                   nw_error_get_error_domain(error) == nw_error_domain_dns &&
+                   nw_error_get_error_code(error) == kDNSServiceErr_PolicyDenied) {
+            owner->_discoveryFailed = YES;
+            [owner notifyServersChanged];
+        } else if (state == nw_browser_state_ready && owner->_discoveryFailed) {
+            owner->_discoveryFailed = NO;
+            [owner notifyServersChanged];
+        }
+    });
+
+    nw_browser_set_browse_results_changed_handler(browser, ^(nw_browse_result_t oldResult, nw_browse_result_t newResult, bool batchComplete) {
+        MULanServerListController *owner = weakSelf;
+        if (!owner || !owner->_browsing || owner->_discoveryGeneration != generation || owner->_browser != browser) return;
+        nw_browse_result_change_t change = nw_browse_result_get_changes(oldResult, newResult);
+        if ((change & nw_browse_result_change_result_added) && newResult) {
+            [owner handleResultAdded:newResult generation:generation];
+        }
+        if ((change & nw_browse_result_change_result_removed) && oldResult) {
+            [owner handleResultRemoved:oldResult];
+        }
+        if (batchComplete) {
+            [owner notifyServersChanged];
+        }
+    });
+
+    nw_browser_start(browser);
 }
 
 - (void)stopDiscovery {
     _browsing = NO;
-    [_browser stop];
-    _browser.delegate = nil;
-    [_browser removeFromRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
-    _browser = nil;
-    for (NSNetService *service in _netServices) {
-        service.delegate = nil;
-        [service stop];
-        [service removeFromRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
+    ++_discoveryGeneration;
+    if (_browser) {
+        nw_browser_cancel(_browser);
+        _browser = nil;
     }
-    [_netServices removeAllObjects];
+    for (MULanServiceResolver *resolver in _resolvers.allValues) {
+        [resolver cancel];
+    }
+    [_resolvers removeAllObjects];
+    [_servers removeAllObjects];
 }
 
-#pragma mark -
-#pragma mark NSNetServiceBrowser delegate
+- (void)handleResultAdded:(nw_browse_result_t)result generation:(NSUInteger)generation {
+    nw_endpoint_t endpoint = nw_browse_result_copy_endpoint(result);
+    if (!endpoint || nw_endpoint_get_type(endpoint) != nw_endpoint_type_bonjour_service) return;
+    const char *rawName = nw_endpoint_get_bonjour_service_name(endpoint);
+    const char *rawType = nw_endpoint_get_bonjour_service_type(endpoint);
+    const char *rawDomain = nw_endpoint_get_bonjour_service_domain(endpoint);
+    NSString *name = rawName ? [NSString stringWithUTF8String:rawName] : nil;
+    NSString *type = rawType ? [NSString stringWithUTF8String:rawType] : @"_mumble._tcp";
+    NSString *domain = rawDomain ? [NSString stringWithUTF8String:rawDomain] : @"local.";
+    if (!name.length) return;
 
-- (void) netServiceBrowser:(NSNetServiceBrowser *)browser didFindService:(NSNetService *)netService moreComing:(BOOL)moreServices {    
-    if (!_browsing || browser != _browser || [_netServices containsObject:netService]) return;
-    [_netServices addObject:netService];
-    [_netServices sortUsingFunction:NetServiceAlphabeticalSort context:nil];
+    NSString *key = MULanServiceKey(name, type, domain);
+    for (MULanServer *existing in _servers) {
+        if ([existing.serviceKey isEqualToString:key]) return;
+    }
 
-    [netService scheduleInRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
-    [netService setDelegate:self];
-    [netService resolveWithTimeout:10.0f];
-    if (!moreServices) [self notifyServersChanged];
+    MULanServer *server = [[MULanServer alloc] initWithName:name hostName:nil port:0];
+    server.serviceKey = key;
+    server.serviceType = type;
+    server.serviceDomain = domain;
+    [_servers addObject:server];
+    [_servers sortUsingFunction:MULanServerSort context:NULL];
+
+    __weak MULanServerListController *weakSelf = self;
+    __weak MULanServer *weakServer = server;
+    MULanServiceResolver *resolver = [[MULanServiceResolver alloc] initWithName:name type:type domain:domain queue:_resolveQueue completion:^(NSString *hostName, NSInteger port) {
+        MULanServerListController *owner = weakSelf;
+        MULanServer *target = weakServer;
+        if (!owner || !owner->_browsing || owner->_discoveryGeneration != generation) return;
+        [owner->_resolvers removeObjectForKey:key];
+        if (!target) return;
+        if (!hostName.length || port <= 0) {
+            [owner->_servers removeObjectIdenticalTo:target];
+            [owner notifyServersChanged];
+            return;
+        }
+        target.hostName = hostName;
+        target.port = port;
+        [owner notifyServersChanged];
+    }];
+    _resolvers[key] = resolver;
+    [resolver start];
 }
 
-- (void) netServiceBrowser:(NSNetServiceBrowser *)browser didRemoveService:(NSNetService *)netService moreComing:(BOOL)moreServices {
-    if (!_browsing || browser != _browser || ![_netServices containsObject:netService]) return;
-    [_netServices removeObject:netService];
-    netService.delegate = nil;
-    [netService stop];
-    [netService removeFromRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];
-    if (!moreServices) [self notifyServersChanged];
-}
+- (void)handleResultRemoved:(nw_browse_result_t)result {
+    nw_endpoint_t endpoint = nw_browse_result_copy_endpoint(result);
+    if (!endpoint || nw_endpoint_get_type(endpoint) != nw_endpoint_type_bonjour_service) return;
+    const char *rawName = nw_endpoint_get_bonjour_service_name(endpoint);
+    const char *rawType = nw_endpoint_get_bonjour_service_type(endpoint);
+    const char *rawDomain = nw_endpoint_get_bonjour_service_domain(endpoint);
+    NSString *name = rawName ? [NSString stringWithUTF8String:rawName] : @"";
+    NSString *type = rawType ? [NSString stringWithUTF8String:rawType] : @"_mumble._tcp";
+    NSString *domain = rawDomain ? [NSString stringWithUTF8String:rawDomain] : @"local.";
+    NSString *key = MULanServiceKey(name, type, domain);
 
-- (void)netServiceBrowser:(NSNetServiceBrowser *)browser didNotSearch:(NSDictionary<NSString *, NSNumber *> *)errorDict {
-    if (!_browsing || browser != _browser) return;
-    [self stopDiscovery];
-    _discoveryFailed = YES;
-    [self notifyServersChanged];
-}
-
-#pragma mark -
-#pragma mark NSNetService delegate
-
-- (void) netServiceDidResolveAddress:(NSNetService *)netService {
-    if (_browsing && [_netServices containsObject:netService]) [self notifyServersChanged];
+    [_resolvers[key] cancel];
+    [_resolvers removeObjectForKey:key];
+    for (NSInteger i = (NSInteger)_servers.count - 1; i >= 0; --i) {
+        if ([_servers[(NSUInteger)i].serviceKey isEqualToString:key]) {
+            [_servers removeObjectAtIndex:(NSUInteger)i];
+        }
+    }
 }
 
 #pragma mark -
@@ -155,16 +413,16 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return [_netServices count];
+    return [_servers count];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSNetService *netService = [_netServices objectAtIndex:[indexPath row]];
+    MULanServer *server = [_servers objectAtIndex:[indexPath row]];
     MUServerCell *cell = (MUServerCell *)[tableView dequeueReusableCellWithIdentifier:[MUServerCell reuseIdentifier]];
     if (cell == nil) {
         cell = [[MUServerCell alloc] init];
     }
-    [cell populateFromDisplayName:[netService name] hostName:[netService hostName] port:[NSString stringWithFormat:@"%li", (long)[netService port]]];
+    [cell populateFromDisplayName:server.name hostName:server.hostName port:[NSString stringWithFormat:@"%li", (long)server.port]];
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return (UITableViewCell *) cell;
 }
@@ -173,42 +431,43 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
 #pragma mark Selection
 
 - (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSNetService *netService = [_netServices objectAtIndex:[indexPath row]];
+    MULanServer *server = [_servers objectAtIndex:[indexPath row]];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    [self presentActionsForServer:netService fromViewController:self sourceView:[tableView cellForRowAtIndexPath:indexPath]];
+    [self presentActionsForServer:server fromViewController:self sourceView:[tableView cellForRowAtIndexPath:indexPath]];
 }
 
-- (void)presentActionsForServer:(NSNetService *)netService fromViewController:(UIViewController *)parent sourceView:(UIView *)sourceView {
+- (void)presentActionsForServer:(MULanServer *)server fromViewController:(UIViewController *)parent sourceView:(UIView *)sourceView {
     // Server not yet resolved
-    if ([netService hostName] == nil) {
+    if (server.hostName.length == 0 || server.port <= 0) {
         return;
     }
-    
-    UIAlertController* sheetCtrl = [UIAlertController alertControllerWithTitle:[netService name]
+
+    UIAlertController* sheetCtrl = [UIAlertController alertControllerWithTitle:server.name
                                                                        message:nil
                                                                 preferredStyle:UIAlertControllerStyleActionSheet];
-    
+
     [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil)
                                                    style:UIAlertActionStyleCancel
                                                  handler:nil]];
     [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Add as favourite", nil)
                                                    style:UIAlertActionStyleDefault
                                                  handler:^(UIAlertAction * _Nonnull action) {
-        [self presentAddAsFavouriteDialogForServer:netService fromViewController:parent];
+        [self presentAddAsFavouriteDialogForServer:server fromViewController:parent];
     }]];
     [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Connect", nil)
                                                    style:UIAlertActionStyleDefault
                                                  handler:^(UIAlertAction * _Nonnull action) {
         NSString *title = NSLocalizedString(@"Username", nil);
         NSString *msg = NSLocalizedString(@"Please enter the username you wish to use on this server", nil);
-        
+
         UIAlertController* alertCtrl = [UIAlertController alertControllerWithTitle:title
                                                                            message:msg
                                                                     preferredStyle:UIAlertControllerStyleAlert];
         [alertCtrl addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-            [textField setText:[MUDatabase usernameForServerWithHostname:[netService hostName] port:[netService port]]];
+            NSString *remembered = [MUDatabase usernameForServerWithHostname:server.hostName port:server.port];
+            [textField setText:remembered.length ? remembered : [[NSUserDefaults standardUserDefaults] stringForKey:@"DefaultUserName"]];
         }];
-        
+
         [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil)
                                                        style:UIAlertActionStyleCancel
                                                      handler:nil]];
@@ -216,35 +475,38 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
                                                        style:UIAlertActionStyleDefault
                                                      handler:^(UIAlertAction * _Nonnull action) {
             MUConnectionController *connCtrlr = [MUConnectionController sharedController];
-            [connCtrlr connectToHostname:[netService hostName]
-                                   port:[netService port]
+            [connCtrlr connectToHostname:server.hostName
+                                   port:(NSUInteger)server.port
                            withUsername:[[[alertCtrl textFields] objectAtIndex:0] text]
                             andPassword:nil
+                            displayName:server.name
+                            channelPath:nil
                withParentViewController:parent];
         }]];
-        
-        [parent presentViewController:alertCtrl animated:YES completion:nil];
+
+        MUPresentTextFieldAlert(parent, alertCtrl);
     }]];
-    
+
     MUConfigureServerActionSheet(sheetCtrl, sourceView ?: parent.view);
     [parent presentViewController:sheetCtrl animated:YES completion:nil];
 }
 
-- (void)presentAddAsFavouriteDialogForServer:(NSNetService *)netService fromViewController:(UIViewController *)parent {
+- (void)presentAddAsFavouriteDialogForServer:(MULanServer *)server fromViewController:(UIViewController *)parent {
     _actionPresenter = parent;
     MUFavouriteServer *favServ = [[MUFavouriteServer alloc] init];
-    [favServ setDisplayName:[netService name]];
-    [favServ setHostName:[netService hostName]];
-    [favServ setPort:[netService port]];
-    [favServ setUserName:[MUDatabase usernameForServerWithHostname:[netService hostName] port:[netService port]]];
-    
+    [favServ setDisplayName:server.name];
+    [favServ setHostName:server.hostName];
+    [favServ setPort:(NSUInteger)server.port];
+    [favServ setUserName:[MUDatabase usernameForServerWithHostname:server.hostName port:server.port]];
+
     UINavigationController *modalNav = [[UINavigationController alloc] init];
+    modalNav.modalPresentationStyle = UIModalPresentationFormSheet;
     MUFavouriteServerEditViewController *editView = [[MUFavouriteServerEditViewController alloc] initInEditMode:NO withContentOfFavouriteServer:favServ];
-    
+
     [editView setTarget:self];
     [editView setDoneAction:@selector(doneButtonClicked:)];
     [modalNav pushViewController:editView animated:NO];
-    
+
     [parent presentViewController:modalNav animated:YES completion:nil];
 }
 
@@ -252,7 +514,7 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
     MUFavouriteServerEditViewController *editView = (MUFavouriteServerEditViewController *)sender;
     MUFavouriteServer *favServ = [editView copyFavouriteFromContent];
     [MUDatabase storeFavourite:favServ];
-    
+
     MUFavouriteServerListController *favController = [[MUFavouriteServerListController alloc] init];
     UINavigationController *navCtrl = (_actionPresenter ?: self).navigationController;
     [navCtrl popToRootViewControllerAnimated:NO];
@@ -260,4 +522,3 @@ static NSInteger NetServiceAlphabeticalSort(id arg1, id arg2, void *reverse) {
 }
 
 @end
-

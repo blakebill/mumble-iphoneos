@@ -9,15 +9,13 @@ IPHONEOS_DEPLOYMENT_TARGET = 18.0
 
 CODE_SIGN_IDENTITY[sdk=iphoneos*] = iPhone Developer
 
-TARGETED_DEVICE_FAMILY = 1 // iPhone
+TARGETED_DEVICE_FAMILY = 1,2 // iPhone, iPad
 
 ALWAYS_SEARCH_USER_PATHS = NO
 USER_HEADER_SEARCH_PATHS = 
 // Resolve FMDB from its pinned source; Archive relocates its copied public headers.
 HEADER_SEARCH_PATHS = $(inherited) "$(PROJECT_DIR)/Dependencies/fmdb/src/fmdb" "${PROJECT_DIR}/Source/LibMumble/" "$(PROJECT_DIR)/Dependencies/Generated/libmumble.xcframework/$(LIBMUMBLE_SLICE)/Headers"
 FRAMEWORK_SEARCH_PATHS =
-
-OTHER_CFLAGS = -DNS_BLOCK_ASSERTIONS=1
 
 GCC_WARN_ABOUT_RETURN_TYPE = YES
 GCC_WARN_UNUSED_VARIABLE = YES
@@ -57,7 +55,7 @@ GCC_PREFIX_HEADER = Source/Mumble.pch
 
 VALIDATE_PRODUCT = YES
 
-OTHER_LDFLAGS = -ObjC -lc++ -weak_framework AVFoundation -weak_framework AVFAudio -weak_framework AudioToolbox -weak_framework WebKit -weak_framework UserNotifications -framework PhotosUI -framework ImageIO
+OTHER_LDFLAGS = -ObjC -lc++ -weak_framework AVFoundation -weak_framework AVFAudio -weak_framework AVKit -weak_framework ActivityKit -weak_framework WidgetKit -weak_framework AppIntents -weak_framework AudioToolbox -weak_framework WebKit -weak_framework UserNotifications -framework PhotosUI -framework ImageIO
 
 
 PRODUCT_NAME = Mumble

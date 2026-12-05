@@ -15,7 +15,6 @@
 
 - (id) init {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
         self.title = NSLocalizedString(@"Transmission", nil);
         self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     }
@@ -26,6 +25,7 @@
     [super viewDidLoad];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 52;
+    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
     // Measure the short settings sections before the first frame, not after a selection.
     self.tableView.estimatedSectionHeaderHeight = 0;
     self.tableView.estimatedSectionFooterHeight = 0;
@@ -41,6 +41,7 @@
     self.tableView.backgroundView = nil;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
     self.tableView.scrollEnabled = YES;
+    [self.tableView reloadData];
 }
 
 #pragma mark - Table view data source

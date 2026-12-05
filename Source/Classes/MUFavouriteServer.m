@@ -3,7 +3,6 @@
 // license that can be found in the LICENSE file.
 
 #import "MUFavouriteServer.h"
-#import "MUDatabase.h"
 
 @interface MUFavouriteServer () {
     NSInteger  _pkey;
@@ -55,7 +54,9 @@
 }
 
 - (NSComparisonResult) compare:(MUFavouriteServer *)favServ {
-    return [_displayName caseInsensitiveCompare:[favServ displayName]];
+    NSString *lhs = _displayName ?: _hostName ?: @"";
+    NSString *rhs = [favServ displayName] ?: [favServ hostName] ?: @"";
+    return [lhs localizedCaseInsensitiveCompare:rhs];
 }
 
 @end

@@ -17,9 +17,6 @@
 
 @implementation MUMessageAttachmentViewController
 
-- (id) initWithImages:(NSArray *)images andLinks:(NSArray *)links {
-    return [self initWithImages:images andLinks:links imageCount:images.count imageLoader:nil];
-}
 - (id)initWithImages:(NSArray *)images andLinks:(NSArray *)links imageCount:(NSUInteger)count imageLoader:(MUImageLoader)loader {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
         _images = images;
@@ -49,23 +46,15 @@
 #pragma mark - Table view data source
 
 - (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    BOOL hasImages = _imageCount > 0;
-    if (hasImages) {
-        return 2;
-    } else {
-        return 1;
-    }
-    return 0;
+    return _imageCount > 0 ? 2 : 1;
 }
 
 - (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     BOOL hasImages = _imageCount > 0;
     if (hasImages && section == 0) {
         return 1;
-    } else {
-        return [_links count];
     }
-    return 0;
+    return [_links count];
 }
 
 - (NSString *) tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -115,8 +104,9 @@
     if (hasImages && [indexPath section] == 0) {
         MUImageViewController *imgViewController = _imageLoader ? [[MUImageViewController alloc] initWithImageLoader:_imageLoader] : [[MUImageViewController alloc] initWithImages:_images];
         [self.navigationController pushViewController:imgViewController animated:YES];
-    } else {
-        [[UIApplication sharedApplication] openURL:[NSURL URLWithString:[_links objectAtIndex:[indexPath row]]] options:@{} completionHandler:nil];
+    } else if ((NSUInteger)indexPath.row < _links.count) {
+        NSURL *url = [NSURL URLWithString:_links[(NSUInteger)indexPath.row]];
+        if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
     }
 
     [self.tableView deselectRowAtIndexPath:indexPath animated:YES];

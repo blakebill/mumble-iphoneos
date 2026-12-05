@@ -15,12 +15,77 @@
 @end
 @implementation MUStoredMessage
 @end
+
 @interface MUPreviewRequest : NSObject
 @property(atomic) BOOL cancelled;
 @property(nonatomic) BOOL prefetch;
 @end
 @implementation MUPreviewRequest
 @end
+
+static NSString *MUUnescapeHTMLPlainText(NSString *htmlFragment) {
+    if (!htmlFragment.length) return @"";
+    NSString *text = [htmlFragment stringByReplacingOccurrencesOfString:@"(?is)<(style|head)\\b[^>]*>.*?</\\1\\s*>" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, htmlFragment.length)];
+    text = [text stringByReplacingOccurrencesOfString:@"(?i)<br\\s*/?>|</p\\s*>" withString:@"\n" options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
+    text = [text stringByReplacingOccurrencesOfString:@"<[^>]*>" withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
+    NSDictionary *entities = @{@"&lt;":@"<", @"&gt;":@">", @"&quot;":@"\"", @"&apos;":@"'", @"&nbsp;":@" "};
+    for (NSString *entity in entities) text = [text stringByReplacingOccurrencesOfString:entity withString:entities[entity]];
+    text = [text stringByReplacingOccurrencesOfString:@"&amp;" withString:@"&"];
+    return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static void MUExtractRichHTMLMetadata(MLTextMessage *message,
+                                      NSString **outBodyText,
+                                      NSString **outEffect,
+                                      NSString **outReplyAuthor,
+                                      NSString **outReplyPreview) {
+    NSString *html = message.HTMLString ?: @"";
+    NSString *effect = nil;
+    NSString *replyAuthor = nil;
+    NSString *replyPreview = nil;
+
+    if (html.length > 0) {
+        static NSRegularExpression *effectRegex;
+        static NSRegularExpression *replyRegex;
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+            effectRegex = [NSRegularExpression regularExpressionWithPattern:@"data-mumble-effect\\s*=\\s*['\"]([a-z_]+)['\"]" options:NSRegularExpressionCaseInsensitive error:nil];
+            replyRegex = [NSRegularExpression regularExpressionWithPattern:@"<blockquote[^>]*data-mumble-reply\\s*=\\s*['\"]([^'\"]*)['\"][^>]*>(.*?)</blockquote\\s*>" options:NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators error:nil];
+        });
+
+        NSTextCheckingResult *effMatch = [effectRegex firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+        if (effMatch && effMatch.numberOfRanges > 1) {
+            effect = [[html substringWithRange:[effMatch rangeAtIndex:1]] lowercaseString];
+        }
+
+        NSTextCheckingResult *repMatch = [replyRegex firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+        if (repMatch && repMatch.numberOfRanges > 2) {
+            replyAuthor = MUUnescapeHTMLPlainText([html substringWithRange:[repMatch rangeAtIndex:1]]);
+            NSString *rawQuote = MUUnescapeHTMLPlainText([html substringWithRange:[repMatch rangeAtIndex:2]]);
+            if ([rawQuote hasPrefix:@">"]) {
+                rawQuote = [[rawQuote substringFromIndex:1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            }
+            if (replyAuthor.length > 0) {
+                NSString *prefix = [replyAuthor stringByAppendingString:@":"];
+                if ([rawQuote hasPrefix:prefix]) {
+                    rawQuote = [[rawQuote substringFromIndex:prefix.length] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                }
+            }
+            replyPreview = rawQuote;
+            NSString *remainingHTML = [html stringByReplacingCharactersInRange:repMatch.range withString:@""];
+            if (outBodyText) *outBodyText = MUUnescapeHTMLPlainText(remainingHTML);
+            if (outEffect) *outEffect = effect;
+            if (outReplyAuthor) *outReplyAuthor = replyAuthor;
+            if (outReplyPreview) *outReplyPreview = replyPreview;
+            return;
+        }
+    }
+
+    if (outBodyText) *outBodyText = [message.plainTextString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (outEffect) *outEffect = effect;
+    if (outReplyAuthor) *outReplyAuthor = nil;
+    if (outReplyPreview) *outReplyPreview = nil;
+}
 
 static UIImage *MUMessageThumbnail(NSData *data, NSUInteger edge, CGSize *originalSize) {
     CGImageSourceRef source=CGImageSourceCreateWithData((__bridge CFDataRef)data, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache:@NO});
@@ -36,19 +101,28 @@ static UIImage *MUMessageThumbnail(NSData *data, NSUInteger edge, CGSize *origin
     if (originalSize) *originalSize=width>0 && height>0 ? (orientation>=5 && orientation<=8 ? CGSizeMake(height,width) : CGSizeMake(width,height)) : image.size;
     return image;
 }
+
 static NSUInteger MUThumbnailEdge(NSUInteger count) {
-    // At most 12 MiB of decoded preview pixels per message, including messages
-    // containing many attachments. The complete originals remain in SQLite.
     return MAX(1,(NSUInteger)floor(MIN(1280,sqrt(12.0*1024*1024/(4*MAX(count,1))))));
 }
+
 static NSUInteger MUMessageImageCost(MUTextMessage *message) {
     NSUInteger cost=0;
     for (UIImage *image in message.embeddedImages) cost+=(NSUInteger)(image.size.width*image.scale*image.size.height*image.scale*4);
     return cost;
 }
+
 static MUTextMessage *MUMessageWithImages(MUTextMessage *metadata, NSArray<UIImage *> *images) {
     MUTextMessage *message=[MUTextMessage textMessageWithHeading:metadata.heading andMessage:metadata.message andEmbeddedLinks:metadata.embeddedLinks andEmbeddedImages:images andTimestampDate:metadata.date isSentBySelf:metadata.isSentBySelf];
-    message.embeddedImageSizes=metadata.embeddedImageSizes;
+    message.embeddedImageSizes = metadata.embeddedImageSizes;
+    message.senderName = metadata.senderName;
+    message.senderSession = metadata.senderSession;
+    message.clusterKey = metadata.clusterKey;
+    message.isDirectMessage = metadata.isDirectMessage;
+    message.isCustomDestination = metadata.isCustomDestination;
+    message.effectIdentifier = metadata.effectIdentifier;
+    message.replyAuthor = metadata.replyAuthor;
+    message.replyPreview = metadata.replyPreview;
     return message;
 }
 
@@ -80,7 +154,31 @@ static MUTextMessage *MUMessageWithImages(MUTextMessage *metadata, NSArray<UIIma
     dispatch_async(_queue, ^{ [database close];if(path)[NSFileManager.defaultManager removeItemAtPath:path error:nil]; });
 }
 - (NSInteger)count { NSAssert(NSThread.isMainThread,@"Message snapshots belong to the UI thread");return _records.count; }
+
 - (void)addMessage:(MLTextMessage *)message withHeading:(NSString *)heading andSentBySelf:(BOOL)selfSent completion:(void (^)(void))completion {
+    NSString *cluster = [NSString stringWithFormat:@"%@:%@", selfSent ? @"self" : @"in", heading ?: @""];
+    [self addMessage:message
+         withHeading:heading
+          senderName:nil
+       senderSession:0
+          clusterKey:cluster
+     isDirectMessage:NO
+ isCustomDestination:NO
+          sentBySelf:selfSent
+          completion:^(MUTextMessage *storedMessage) {
+        if (completion) completion();
+    }];
+}
+
+- (void)addMessage:(MLTextMessage *)message
+       withHeading:(NSString *)heading
+        senderName:(NSString *)senderName
+     senderSession:(NSUInteger)senderSession
+        clusterKey:(NSString *)clusterKey
+   isDirectMessage:(BOOL)isDirectMessage
+isCustomDestination:(BOOL)isCustomDestination
+        sentBySelf:(BOOL)selfSent
+        completion:(void (^)(MUTextMessage *storedMessage))completion {
     NSDate *receivedAt=NSDate.date;
     dispatch_async(_queue, ^{
         NSMutableArray<NSData *> *dataImages=[NSMutableArray array];
@@ -94,26 +192,52 @@ static MUTextMessage *MUMessageWithImages(MUTextMessage *metadata, NSArray<UIIma
                 if(preview){[dataImages addObject:data];[previews addObject:preview];[sizes addObject:[NSValue valueWithCGSize:size]];}
             }
         }
-        NSString *text=[message.plainTextString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        NSString *text = nil;
+        NSString *effect = nil;
+        NSString *replyAuthor = nil;
+        NSString *replyPreview = nil;
+        MUExtractRichHTMLMetadata(message, &text, &effect, &replyAuthor, &replyPreview);
+
         NSArray *links=message.embeddedLinks ?: @[];
-        NSDictionary *record=@{@"heading":heading ?: @"",@"msg":text,@"date":receivedAt,@"links":links,@"images":dataImages,@"selfsent":@(selfSent)};
+        NSMutableDictionary *record = [@{
+            @"heading": heading ?: @"",
+            @"msg": text ?: @"",
+            @"date": receivedAt,
+            @"links": links,
+            @"images": dataImages,
+            @"selfsent": @(selfSent)
+        } mutableCopy];
+        if (effect) record[@"effect"] = effect;
+        if (replyAuthor) record[@"replyAuthor"] = replyAuthor;
+        if (replyPreview) record[@"replyPreview"] = replyPreview;
+
         NSData *plist=[NSPropertyListSerialization dataWithPropertyList:record format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
         BOOL written=plist && [self->_db executeUpdate:@"INSERT INTO msg (plist) VALUES (?)",plist];
         MUStoredMessage *stored=[MUStoredMessage new];
         stored.identifier=written ? self->_db.lastInsertRowId : -1;
-        // Keep receiving messages even if temporary storage is unavailable.
         if(!written){stored.fallbackImages=dataImages;NSLog(@"Message write failed: %@",self->_db.lastErrorMessage);}
-        stored.metadata=[MUTextMessage textMessageWithHeading:heading ?: @"" andMessage:text andEmbeddedLinks:links andEmbeddedImages:@[] andTimestampDate:receivedAt isSentBySelf:selfSent];
-        stored.metadata.embeddedImageSizes=sizes;
+
+        MUTextMessage *meta = [MUTextMessage textMessageWithHeading:heading ?: @"" andMessage:text ?: @"" andEmbeddedLinks:links andEmbeddedImages:@[] andTimestampDate:receivedAt isSentBySelf:selfSent];
+        meta.embeddedImageSizes = sizes;
+        meta.senderName = senderName;
+        meta.senderSession = senderSession;
+        meta.clusterKey = clusterKey ?: [NSString stringWithFormat:@"%@:%@", selfSent ? @"self" : @"in", heading ?: @""];
+        meta.isDirectMessage = isDirectMessage;
+        meta.isCustomDestination = isCustomDestination;
+        meta.effectIdentifier = effect;
+        meta.replyAuthor = replyAuthor;
+        meta.replyPreview = replyPreview;
+        stored.metadata = meta;
+
         MUTextMessage *display=MUMessageWithImages(stored.metadata,previews);
         dispatch_async(dispatch_get_main_queue(), ^{
             NSNumber *key=@(self->_records.count);[self->_records addObject:stored];
             if(previews.count)[self->_previewCache setObject:display forKey:key cost:MUMessageImageCost(display)];
-            if(completion)completion();
+            if(completion)completion(meta);
         });
     });
 }
-// Only called on the serial storage queue. UI callers never query SQLite.
+
 - (NSArray<NSData *> *)imageDataForRecord:(MUStoredMessage *)record {
     if(record.fallbackImages)return record.fallbackImages;
     FMResultSet *result=[_db executeQuery:@"SELECT plist FROM msg WHERE id=?",@(record.identifier)];

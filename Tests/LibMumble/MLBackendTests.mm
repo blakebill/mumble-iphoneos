@@ -30,7 +30,8 @@ static bool completed=false;
 - (void)restart {}
 - (void)readAudioSettings:(MLAudioSettings *)settings { *settings={}; }
 - (void)updateAudioSettings:(MLAudioSettings *)settings {}
-- (BOOL)echoCancellationAvailable { return NO; }
+- (BOOL)isHardwareEchoCancellationAvailable { return NO; }
+- (BOOL)isHardwareEchoCancellationActive { return NO; }
 - (float)speechProbablity { return 0; }
 - (float)peakCleanMic { return 0; }
 - (void)beginMetering {}
@@ -39,7 +40,9 @@ static bool completed=false;
 - (void)setMainConnectionForAudio:(MLConnection *)connection {}
 - (void)setUserLocalMuted:(BOOL)muted session:(NSUInteger)session connection:(MLConnection *)connection {}
 - (void)setLocalMuted:(BOOL)muted deafened:(BOOL)deafened {}
+- (void)syncSystemInputMute:(BOOL)muted {}
 - (void)setBandwidthLimit:(uint32_t)bandwidth {}
+- (void)setNetworkPacketLossPercent:(int)percent {}
 - (void)receiveOpus:(NSData *)data session:(NSUInteger)session sequence:(uint64_t)sequence terminator:(BOOL)terminator {
     assert(session==2);
     if (data.length) {
@@ -75,6 +78,8 @@ static void sendProto(SSL *ssl, const google::protobuf::Message &message, bool f
 
 @interface MLTestDelegate : NSObject <MLConnectionDelegate,MLServerModelDelegate,MLServerPingerDelegate>
 @property(nonatomic) int trustFailures, opened, joined, texts, moved, pings;
+@property(nonatomic) int permissionDenials, superUserErrors, channelNameErrors, textTooLongErrors, temporaryChannelErrors, missingCertErrors, invalidUsernameErrors, channelFullErrors, reasonDenials;
+@property(nonatomic,copy) NSString *lastInvalidUsername, *lastDeniedReason;
 @property(nonatomic,strong) MLServerModel *model;
 @property(nonatomic,weak) MLConnection *connection;
 @property(nonatomic,strong) NSData *fixtureOpus;
@@ -117,6 +122,15 @@ static void sendProto(SSL *ssl, const google::protobuf::Message &message, bool f
     else { assert(user.talkState==MLTalkStatePassive && -self.speechStarted.timeIntervalSinceNow>=.3); ++receivedTalkStop; }
 }
 - (void)serverPingerResult:(MLServerPingerResult *)result { ++_pings; assert(result->cur_users==3 && result->max_users==10 && result->ping>=0 && result->ping<5); }
+- (void)serverModel:(MLServerModel *)model permissionDenied:(MLPermission)permission forUser:(MLUser *)user inChannel:(MLChannel *)channel { ++_permissionDenials; }
+- (void)serverModelModifySuperUserError:(MLServerModel *)model { ++_superUserErrors; }
+- (void)serverModelInvalidChannelNameError:(MLServerModel *)model { ++_channelNameErrors; }
+- (void)serverModelTextMessageTooLongError:(MLServerModel *)model { ++_textTooLongErrors; }
+- (void)serverModelTemporaryChannelError:(MLServerModel *)model { ++_temporaryChannelErrors; }
+- (void)serverModel:(MLServerModel *)model missingCertificateErrorForUser:(MLUser *)user { ++_missingCertErrors; }
+- (void)serverModel:(MLServerModel *)model invalidUsernameErrorForName:(NSString *)name { ++_invalidUsernameErrors; _lastInvalidUsername=[name copy]; }
+- (void)serverModelChannelFullError:(MLServerModel *)model { ++_channelFullErrors; }
+- (void)serverModel:(MLServerModel *)model permissionDeniedForReason:(NSString *)reason { ++_reasonDenials; _lastDeniedReason=[reason copy]; }
 @end
 
 static void cryptoTests() {
@@ -125,7 +139,8 @@ static void cryptoTests() {
     Buf original(64,std::byte{0x45}); std::vector<Buf> packets;
     for (int i=0;i<300;++i) packets.push_back(sender.encrypt(original));
     for (int i=0;i<250;++i) assert(receiver.decrypt(packets[i])==original);
-    assert(receiver.decrypt(packets[251])==original); assert(receiver.decrypt(packets[250])==original);
+    assert(receiver.decrypt(packets[251])==original); assert(receiver.lost==1);
+    assert(receiver.decrypt(packets[250])==original); assert(receiver.lost==0 && receiver.latePackets==1);
     assert(receiver.decrypt(packets[250]).empty());
     auto corrupt=packets[252]; corrupt[1]^=std::byte{1}; assert(receiver.decrypt(corrupt).empty());
     assert(receiver.decrypt(packets[252])==original);
@@ -149,7 +164,11 @@ static void certificateTests() {
     EVP_PKEY *key=d2i_AutoPrivateKey(nullptr,&bytes,(long)keyData.size());
     assert(EVP_PKEY_get_bits(key)==2048); EVP_PKEY_free(key);
     Cert certificate(MLBytes(identity.certificate)); assert(X509_get_signature_nid(static_cast<X509 *>(certificate.handle()))==NID_sha256WithRSAEncryption);
-    printf("PASS: RSA-2048/SHA-256 identity, PKCS12 roundtrip and incorrect password\n");
+    NSDictionary *ecSpec=@{(__bridge NSString *)kSecAttrKeyType:(__bridge NSString *)kSecAttrKeyTypeECSECPrimeRandom, (__bridge NSString *)kSecAttrKeySizeInBits:@256};
+    SecKeyRef ecKey=SecKeyCreateRandomKey((__bridge CFDictionaryRef)ecSpec,nullptr); assert(ecKey);
+    NSData *ecRaw=CFBridgingRelease(SecKeyCopyExternalRepresentation(ecKey,nullptr)); CFRelease(ecKey); assert(ecRaw.length==97);
+    EVP_PKEY *ecParsed=MLCreatePrivateKeyFromData(ecRaw); assert(ecParsed && EVP_PKEY_get_bits(ecParsed)==256); EVP_PKEY_free(ecParsed);
+    printf("PASS: RSA-2048/SHA-256 & ECDSA P-256 identity, PKCS12 roundtrip and incorrect password\n");
 }
 static SSL_CTX *serverContext(MLCertificate *identity) {
     SSL_CTX *context=SSL_CTX_new(TLS_server_method()); assert(context);
@@ -186,6 +205,8 @@ static int runTransport(bool modern) { @autoreleasepool {
     assert([text.HTMLString isEqual:@"a &lt; b &amp; c<br/>d"]);
     auto converted=[MLTextMessage messageWithHTML:@"<p>Hello<br/>world<img src='data:image/png;base64,YQ=='/><a href='https://example.com'>link</a></p>"];
     assert(converted.embeddedImages.count==1 && converted.embeddedLinks.count==1);
+    auto qtStyled=[MLTextMessage messageWithHTML:@"<html><head><style type=\"text/css\">p, li { white-space: pre-wrap; }</style></head><body><p>Clean desktop message</p></body></html>"];
+    assert([qtStyled.plainTextString isEqual:@"Clean desktop message"]);
     int listener=socket(AF_INET,SOCK_STREAM,0); assert(listener>=0);
     sockaddr_in address{}; address.sin_family=AF_INET; address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     assert(!bind(listener,(sockaddr *)&address,sizeof(address)) && !listen(listener,3));
@@ -283,8 +304,11 @@ static int runTransport(bool modern) { @autoreleasepool {
                     auto secondPing=readPacket(ssl,"second quiet keepalive");
                     auto interval=std::chrono::steady_clock::now()-firstPingAt;
                     assert(secondPing.first==3 && interval>=std::chrono::seconds(14) && interval<std::chrono::seconds(18));
-                    assert(keepalive.ParseFromArray(secondPing.second.data(),(int)secondPing.second.size())); sendProto(ssl,keepalive);
-                    printf("PASS: quiet TLS connection survives two keepalives with a 15-second interval\n");
+                    assert(keepalive.ParseFromArray(secondPing.second.data(),(int)secondPing.second.size()));
+                    assert(keepalive.tcp_packets()==1 && keepalive.has_tcp_ping_avg() && keepalive.tcp_ping_avg()>=0.0f && keepalive.has_tcp_ping_var() && keepalive.has_udp_packets() && keepalive.has_resync());
+                    assert(connection.tcpPackets==1 && connection.tcpPingAverage>=0.0f);
+                    sendProto(ssl,keepalive);
+                    printf("PASS: quiet TLS connection survives two keepalives with a 15-second interval and reports Ping RTT stats\n");
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{ assert(delegate.texts==1 && delegate.moved==1); [connection reconnect]; });
                 uint8_t byte; SSL_read(ssl,&byte,1);
@@ -442,12 +466,66 @@ static void keepaliveTimingTests() {
     assert(MLKeepaliveInterval(true,now,now-seconds(4))==seconds(5));
     assert(MLKeepaliveInterval(true,now,now-seconds(5))==seconds(15));
     assert(MLKeepaliveInterval(true,now,now-seconds(60))==seconds(15));
-    printf("PASS: authentication and active voice retain fast keepalive; quiet connection uses 15 seconds\n");
+
+    MLPingStats pingStats;
+    pingStats.recordSampleMs(20.0);
+    pingStats.recordSampleMs(40.0);
+    assert(pingStats.totalPackets==2 && fabsf(pingStats.avgMs-30.0f)<0.01f && fabsf(pingStats.varMs2-100.0f)<0.01f);
+
+    MLPacketLossEstimator lossEst;
+    assert(lossEst.packetLossPercent()==0);
+    lossEst.recordUplink(50,0);
+    assert(lossEst.packetLossPercent()==0);
+    lossEst.recordUplink(95,5);
+    assert(lossEst.packetLossPercent()>=5);
+    for (uint32_t i=1;i<=12;++i) lossEst.recordUplink(95+i*50,5);
+    assert(lossEst.packetLossPercent()==0);
+    lossEst.recordDownlink(45,5);
+    assert(lossEst.packetLossPercent()>=5);
+    // Late packet recovery decrements `lost` while `good` advances; FEC estimate must decay smoothly, not wipe to 0.
+    lossEst.recordDownlink(46,4);
+    assert(lossEst.packetLossPercent()>=3);
+    lossEst.recordDownlink(0,0);
+    assert(lossEst.packetLossPercent()==0);
+    printf("PASS: authentication and active voice retain fast keepalive; quiet connection uses 15 seconds; MLPingStats and MLPacketLossEstimator verified\n");
 }
+static void permissionDeniedTests() { @autoreleasepool {
+    MLServerModel *model=[[MLServerModel alloc] initWithConnection:nil];
+    MLTestDelegate *delegate=[MLTestDelegate new];
+    [model addDelegate:delegate];
+    auto send=[&](const MumbleTCP::PermissionDenied &deny){
+        [model receiveType:(uint16_t)tcp::Message::Type::PermissionDenied data:MLData(tcp::Pack(deny).data())];
+    };
+    MumbleTCP::PermissionDenied msg;
+    msg.set_type(MumbleTCP::PermissionDenied::Permission); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::SuperUser); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::ChannelName); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::TextTooLong); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::TemporaryChannel); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::MissingCertificate); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::ChannelFull); send(msg);
+    msg.set_type(MumbleTCP::PermissionDenied::UserName); msg.set_name(""); send(msg);
+    assert(delegate.invalidUsernameErrors==1 && delegate.lastInvalidUsername==nil);
+    msg.set_name("bad*user"); send(msg);
+    assert(delegate.invalidUsernameErrors==2 && [delegate.lastInvalidUsername isEqualToString:@"bad*user"]);
+    msg.Clear(); msg.set_type(MumbleTCP::PermissionDenied::Text); msg.set_reason(""); send(msg);
+    assert(delegate.reasonDenials==1 && delegate.lastDeniedReason==nil);
+    msg.set_reason("Custom denial"); send(msg);
+    assert(delegate.reasonDenials==2 && [delegate.lastDeniedReason isEqualToString:@"Custom denial"]);
+    msg.Clear(); msg.set_type(MumbleTCP::PermissionDenied::NestingLimit); send(msg);
+    assert(delegate.permissionDenials==1 && delegate.superUserErrors==1 && delegate.channelNameErrors==1 &&
+           delegate.textTooLongErrors==1 && delegate.temporaryChannelErrors==1 && delegate.missingCertErrors==1 &&
+           delegate.channelFullErrors==1 && delegate.reasonDenials==3);
+    MLConnection *connection=[MLConnection new];
+    assert(!connection.forceTCP);
+    connection.forceTCP=YES; assert(connection.forceTCP);
+    connection.forceTCP=NO; assert(!connection.forceTCP);
+    printf("PASS: PermissionDenied routing, empty reason/name handling and atomic forceTCP toggle\n");
+} }
 void MLReconnectPolicyTests();
 int main(int argc, const char *argv[]) {
     if(argc==2 && !strcmp(argv[1],"--reconnect-transport")){for(int terminal=0;terminal<3;++terminal)recoveryTransportTest(terminal);return 0;}
     if(argc==2 && !strcmp(argv[1],"--reconnect-policy")){MLReconnectPolicyTests();return 0;}
     if (argc==2 && !strcmp(argv[1],"--delayed-talk-indicators")) { talkIndicatorTests(true); return 0; }
-    keepaliveTimingTests(); imageMessageConfigTests(); talkIndicatorTests(); runTransport(false); runTransport(true); return 0;
+    keepaliveTimingTests(); imageMessageConfigTests(); talkIndicatorTests(); permissionDeniedTests(); runTransport(false); runTransport(true); return 0;
 }

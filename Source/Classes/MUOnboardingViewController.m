@@ -177,9 +177,14 @@ NSString *const MUInitialSetupCompletedKey = @"InitialSetupCompleted";
     NSLayoutConstraint *top = [stack.topAnchor constraintEqualToAnchor:container.topAnchor constant:header ? 32 : 20];
     NSLayoutConstraint *bottom = [stack.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-24];
     if (header) { _headerTop = top; _headerBottom = bottom; }
+    NSLayoutConstraint *preferredWidth = [stack.widthAnchor constraintEqualToAnchor:container.widthAnchor constant:-48];
+    preferredWidth.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:24],
-        [stack.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-24],
+        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:container.leadingAnchor constant:24],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:container.trailingAnchor constant:-24],
+        [stack.centerXAnchor constraintEqualToAnchor:container.centerXAnchor],
+        [stack.widthAnchor constraintLessThanOrEqualToConstant:600],
+        preferredWidth,
         top, bottom
     ]];
     CGFloat width = MAX(1, self.view.bounds.size.width);
@@ -269,7 +274,9 @@ NSString *const MUInitialSetupCompletedKey = @"InitialSetupCompleted";
         return;
     }
     UIViewController *form = indexPath.row == 0 ? (UIViewController *)[MUCertificateCreationView new] : [MUCertificateDiskImportViewController new];
-    [self presentViewController:[[UINavigationController alloc] initWithRootViewController:form] animated:YES completion:nil];
+    UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:form];
+    modal.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:modal animated:YES completion:nil];
 }
 
 - (void)certificatesChanged:(NSNotification *)notification {

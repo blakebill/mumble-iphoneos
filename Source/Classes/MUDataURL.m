@@ -6,35 +6,23 @@
 
 @implementation MUDataURL
 
-// todo(mkrautz): Redo this with our own internal scanning and base64 decoding
-// to get rid of the string copying.
 + (NSData *) dataFromDataURL:(NSString *)dataURL {
-    // Read: data:<mimetype>;<encoding>,<data>
-    // Expect encoding = base64
-
-    if (![dataURL hasPrefix:@"data:"])
+    if (dataURL.length < 13) return nil;
+    if ([dataURL rangeOfString:@"data:" options:NSCaseInsensitiveSearch | NSAnchoredSearch].location == NSNotFound) {
         return nil;
-    NSString *mimeStr = [dataURL substringFromIndex:5];
-    NSRange r = [mimeStr rangeOfString:@";"];
-    if (r.location == NSNotFound)
+    }
+    NSRange commaRange = [dataURL rangeOfString:@","];
+    if (commaRange.location == NSNotFound || commaRange.location <= 5) {
         return nil;
-    NSString *mimeType = [mimeStr substringToIndex:r.location];
-    (void) mimeType;
-    r.location += 1;
-    r.length = 7;
-    if ([mimeStr length] < r.location+r.length)
+    }
+    NSString *header = [dataURL substringWithRange:NSMakeRange(5, commaRange.location - 5)];
+    NSRange base64Marker = [header rangeOfString:@";base64" options:NSCaseInsensitiveSearch | NSBackwardsSearch];
+    if (base64Marker.location == NSNotFound || NSMaxRange(base64Marker) != header.length) {
         return nil;
-    if (![[mimeStr substringWithRange:r] isEqualToString:@"base64,"])
-        return nil;
-
-    NSString *base64data = [mimeStr substringFromIndex:r.location+r.length];
-    base64data = [base64data stringByRemovingPercentEncoding];
-    base64data = [base64data stringByReplacingOccurrencesOfString:@" " withString:@""];
-    return [[NSData alloc] initWithBase64EncodedString:base64data options:0];
-}
-
-+ (UIImage *) imageFromDataURL:(NSString *)dataURL {
-    return [UIImage imageWithData:[MUDataURL dataFromDataURL:dataURL]];
+    }
+    NSString *rawPayload = [dataURL substringFromIndex:commaRange.location + 1];
+    NSString *unpercented = [rawPayload stringByRemovingPercentEncoding] ?: rawPayload;
+    return [[NSData alloc] initWithBase64EncodedString:unpercented options:NSDataBase64DecodingIgnoreUnknownCharacters];
 }
 
 @end

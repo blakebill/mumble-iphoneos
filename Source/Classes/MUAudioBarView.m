@@ -9,8 +9,6 @@
 @interface MUAudioBarView () {
     CGFloat _below;
     CGFloat _above;
-    CGFloat _min;
-    CGFloat _max;
     CGFloat _value;
     NSTimer *_timer;
     UIProgressView *_progress;
@@ -23,8 +21,6 @@
 - (id) initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _value = 0.5f;
-        _min = 0.0f;
-        _max = 1.0f;
         self.backgroundColor = UIColor.clearColor;
         self.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(16, 20, 16, 20);
         self.preservesSuperviewLayoutMargins = YES;
@@ -83,14 +79,6 @@
 }
 
 - (void)setHidden:(BOOL)hidden { [super setHidden:hidden]; [self updateMetering]; }
-
-- (void) setBelow:(CGFloat)below {
-    _below = below;
-}
-
-- (void) setAbove:(CGFloat)above {
-    _above = above;
-}
 
 - (void) tickTock {
     CGFloat previous = _value;

@@ -74,9 +74,47 @@ are met:
 <hr/>
 
 <h2>Third-party notices</h2>
-<p>Mumble for iOS uses libmumble for protocol, encryption and Opus audio.
+<p>Mumble for iOS uses libmumble for protocol, encryption and Opus audio, and
+incorporates third-party open-source components and adaptations listed below.
 Third-party components retain their own copyrights and license terms.</p>
 <hr/>
+<h3>SpoilerViewExample (TextSpeckle particle asset &amp; Invisible Ink emitter configuration)</h3><pre>MIT License
+
+Copyright (c) 2023 Artem Novichkov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre><hr/>
+<h3>Telegram for iOS (Message send transition &amp; spoiler dust physics design reference)</h3><pre>Message bubble 9-slice transition choreography, decoupled horizontal/vertical
+spring parameters, bottom-corner scale dip compensation, and word-segmented
+spoiler particle dynamics are adapted with attribution from the open-source
+Telegram for iOS project (submodules/InvisibleInkDustNode,
+submodules/ChatMessageBackground, and submodules/TelegramUI):
+https://github.com/TelegramMessenger/Telegram-iOS
+
+Copyright (c) Telegram Messenger Inc. All rights reserved.
+Telegram for iOS is published as open-source software under the GNU General
+Public License v2.0 or later (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
+No GPL-covered Swift source files from Telegram for iOS are linked into this
+binary; the Objective-C implementation in this fork is licensed under this
+application&#x27;s BSD-style license, using the MIT-licensed TextSpeckle asset
+above.
+</pre><hr/>
 <!-- libmumble licenses begin -->
 <h3>libmumble</h3><pre>BSD 3-Clause License
 

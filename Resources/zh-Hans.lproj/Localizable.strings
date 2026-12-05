@@ -16,9 +16,9 @@
 "1 attachment" = "1 个附件";
 "1 image" = "1 张图片";
 "1 member" = "1 位成员";
-"16 kbit/s, 60 ms audio per packet" = "16 kbit/s，每包 60 ms 音频";
-"40 kbit/s, 20 ms audio per packet" = "40 kbit/s，每包 20 ms 音频";
-"72 kbit/s, 10 ms audio per packet" = "72 kbit/s，每包 10 ms 音频";
+"24 kbit/s, 40 ms audio per packet" = "24 kbit/s，每包 40 ms 音频";
+"48 kbit/s, 20 ms audio per packet" = "48 kbit/s，每包 20 ms 音频";
+"96 kbit/s, 20 ms audio per packet" = "96 kbit/s，每包 20 ms 音频";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "证书用于向服务器证明你的身份。可以生成新证书或导入已有的身份凭证。";
 "A certificate is needed to connect to this server" = "连接此服务器需要证书";
 "A certificate with the same name already exist." = "已存在同名证书。";
@@ -74,7 +74,6 @@
 "Create" = "创建";
 "Current Certificate" = "当前证书";
 "Current Channel" = "当前频道";
-"Custom" = "自定义";
 "Delete" = "删除";
 "Delete Certificate Chain" = "删除证书链";
 "Delete Favourite" = "删除收藏";
@@ -277,7 +276,7 @@
 "Voice Activity" = "语音激活";
 "Voice Activity Help" = "语音检测帮助";
 "Voice Isolation" = "语音突显";
-"Voice Processing" = "语音处理";
+"Original Sound" = "高保真原声";
 "Website" = "网页";
 "Welcome" = "欢迎";
 "Welcome Message" = "欢迎消息";
@@ -291,7 +290,7 @@
 "You were banned" = "你已被封禁";
 "You were kicked" = "你已被踢出";
 "Your certificate" = "你的证书";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS 负责回声消除、降噪和麦克风音量处理。你可以在连接前选择麦克风模式。可用模式取决于设备和音频路由。";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "使用 iOS 通话语音处理进行回声消除、降噪和音量自动调节。开启“高保真原声”可获得更饱满的音质，或在连接前选择麦克风模式。";
 "—" = "—";
 "Quick Connect" = "快速连接";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "隐私政策";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "切换服务器？";
+"Disconnect from the current server and connect to %@?" = "要断开当前服务器并连接到 %@ 吗？";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "选择扬声器、听筒或蓝牙音频设备";
+"Toggle Mute" = "切换静音";
+"Toggle Deafen" = "切换闭麦/禁音";
+"Hold Time" = "保持时间";
+"%d ms" = "%d 毫秒";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "回复";
+"Replying to %@" = "正在回复 %@";
+"Direct Message" = "私信";
+"View Image" = "查看图片";
+"Open Link" = "打开链接";
+"Send with Effect" = "附带效果发送";
+"Slam" = "震撼";
+"Gentle" = "轻柔";
+"Invisible Ink" = "隐形墨水";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "蓝牙麦克风";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "关闭蓝牙麦克风可在保持高音质蓝牙音频播放的同时，使用 iPhone 机身麦克风收音。";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "直接通过 iPhone 多麦克风阵列采集全频带原声，不经通话滤波，并在支持的设备上启用硬件回声消除。嘈杂环境或出现回声时请关闭。";
+"Hardware Echo Cancellation: Active" = "硬件回声消除：已启用";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "硬件回声消除：未启用（建议佩戴耳机）";
+"Hardware Echo Cancellation: Available on built-in speaker" = "硬件回声消除：机身外放可用";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "硬件回声消除：当前设备不支持（建议佩戴耳机）";

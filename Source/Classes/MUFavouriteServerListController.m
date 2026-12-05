@@ -13,8 +13,7 @@
 
 @interface MUFavouriteServerListController () {
     NSMutableArray     *_favouriteServers;
-    BOOL               _editMode;
-    MUFavouriteServer  *_editedServer;
+    NSUInteger         _loadGeneration;
 }
 - (void) reloadFavourites;
 - (void) deleteFavouriteAtIndexPath:(NSIndexPath *)indexPath;
@@ -27,14 +26,10 @@
 
 - (id) init {
     if ((self = [super init])) {
-        // ...
+        _favouriteServers = [NSMutableArray array];
     }
     
     return self;
-}
-
-- (void) dealloc {
-    [MUDatabase storeFavourites:_favouriteServers];
 }
 
 - (void) viewWillAppear:(BOOL)animated {
@@ -55,8 +50,18 @@
 }
 
 - (void) reloadFavourites {
-    _favouriteServers = [MUDatabase fetchAllFavourites];
-    [_favouriteServers sortUsingSelector:@selector(compare:)];
+    NSUInteger generation = ++_loadGeneration;
+    __weak MUFavouriteServerListController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray *servers = [MUDatabase fetchAllFavourites];
+        [servers sortUsingSelector:@selector(compare:)];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MUFavouriteServerListController *controller = weakSelf;
+            if (!controller || generation != controller->_loadGeneration) return;
+            controller->_favouriteServers = servers;
+            [controller.tableView reloadData];
+        });
+    });
 }
 
 #pragma mark -
@@ -144,14 +149,14 @@
 }
 
 - (void) deleteFavouriteAtIndexPath:(NSIndexPath *)indexPath {
-    // Drop it from the database
     MUFavouriteServer *favServ = [_favouriteServers objectAtIndex:[indexPath row]];
-    [MUDatabase deleteFavourite:favServ];
-    
-    // And remove it from our locally sorted array
     [_favouriteServers removeObjectAtIndex:[indexPath row]];
-    [[self tableView] deleteRowsAtIndexPaths:[NSArray arrayWithObject:indexPath] withRowAnimation:YES];
+    [[self tableView] deleteRowsAtIndexPaths:[NSArray arrayWithObject:indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
     [[self tableView] deselectRowAtIndexPath:indexPath animated:YES];
+    ++_loadGeneration;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [MUDatabase deleteFavourite:favServ];
+    });
 }
 
 #pragma mark -
@@ -161,9 +166,6 @@
     UINavigationController *modalNav = [[UINavigationController alloc] init];
     
     MUFavouriteServerEditViewController *editView = [[MUFavouriteServerEditViewController alloc] init];
-    
-    _editMode = NO;
-    _editedServer = nil;
     
     [editView setTarget:self];
     [editView setDoneAction:@selector(doneButtonClicked:)];
@@ -177,9 +179,6 @@
     UINavigationController *modalNav = [[UINavigationController alloc] init];
     
     MUFavouriteServerEditViewController *editView = [[MUFavouriteServerEditViewController alloc] initInEditMode:YES withContentOfFavouriteServer:favServ];
-    
-    _editMode = YES;
-    _editedServer = favServ;
     
     [editView setTarget:self];
     [editView setDoneAction:@selector(doneButtonClicked:)];
@@ -206,10 +205,13 @@
 - (void) doneButtonClicked:(id)sender {
     MUFavouriteServerEditViewController *editView = sender;
     MUFavouriteServer *newServer = [editView copyFavouriteFromContent];
-    [MUDatabase storeFavourite:newServer];
-
-    [self reloadFavourites];
-    [self.tableView reloadData];
+    __weak MUFavouriteServerListController *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [MUDatabase storeFavourite:newServer];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf reloadFavourites];
+        });
+    });
 }
 
 @end

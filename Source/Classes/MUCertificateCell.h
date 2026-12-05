@@ -10,14 +10,8 @@
 - (void) setEmail:(NSString *)email;
 - (void) setIssuerText:(NSString *)issuerText;
 - (void) setExpiryText:(NSString *)expiryText;
-
-- (BOOL) isIntermediate;
 - (void) setIsIntermediate:(BOOL)isIntermediate;
-
-- (BOOL) isExpired;
 - (void) setIsExpired:(BOOL)isExpired;
-
-- (BOOL) isCurrentCertificate;
 - (void) setIsCurrentCertificate:(BOOL)isSelected;
 
 @end

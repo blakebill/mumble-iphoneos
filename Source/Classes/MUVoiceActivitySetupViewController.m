@@ -8,14 +8,11 @@
 #import "MUConnectionController.h"
 #import "MUAudioBarViewCell.h"
 #import "MLClient.h"
-#import "MUImage.h"
 
 @implementation MUVoiceActivitySetupViewController
 
 - (id) init {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
-    }
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
     return self;
 }
 
@@ -69,7 +66,7 @@
     if (section == 1)
         return 1;
     if (section == 2)
-        return 3;
+        return 4;
     return 0;
 }
 
@@ -118,6 +115,7 @@
             label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
             label.adjustsFontForContentSizeCategory = YES; label.numberOfLines = 0;
             UISlider *slider = [UISlider new]; slider.accessibilityLabel = title;
+            slider.tag = indexPath.row == 0 ? 2100 : 2101;
             slider.value = [NSUserDefaults.standardUserDefaults floatForKey:indexPath.row == 0 ? @"AudioVADBelow" : @"AudioVADAbove"];
             [slider addTarget:self action:indexPath.row == 0 ? @selector(vadBelowChanged:) : @selector(vadAboveChanged:) forControlEvents:UIControlEventValueChanged];
             UITableViewCell *sliderCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -135,6 +133,44 @@
             ]];
             return sliderCell;
         } else if (indexPath.row == 2) {
+            float hold = [NSUserDefaults.standardUserDefaults objectForKey:@"AudioVADHoldTime"] ? [NSUserDefaults.standardUserDefaults floatForKey:@"AudioVADHoldTime"] : 0.35f;
+            UILabel *label = [UILabel new];
+            label.text = NSLocalizedString(@"Hold Time", nil);
+            label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+            label.adjustsFontForContentSizeCategory = YES; label.numberOfLines = 0;
+            UILabel *valueLabel = [UILabel new];
+            valueLabel.tag = 2001;
+            valueLabel.text = [NSString stringWithFormat:NSLocalizedString(@"%d ms", nil), (int)lrintf(hold * 1000.0f)];
+            valueLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+            valueLabel.textColor = UIColor.secondaryLabelColor;
+            valueLabel.adjustsFontForContentSizeCategory = YES;
+            [valueLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+            [valueLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+            UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[label, valueLabel]];
+            header.axis = UILayoutConstraintAxisHorizontal;
+            header.alignment = UIStackViewAlignmentFirstBaseline;
+            header.spacing = 8;
+            UISlider *slider = [UISlider new];
+            slider.accessibilityLabel = NSLocalizedString(@"Hold Time", nil);
+            slider.minimumValue = 0.0f;
+            slider.maximumValue = 1.5f;
+            slider.value = hold;
+            [slider addTarget:self action:@selector(vadHoldTimeChanged:) forControlEvents:UIControlEventValueChanged];
+            UITableViewCell *sliderCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            MUConfigureStandardCell(sliderCell);
+            sliderCell.selectionStyle = UITableViewCellSelectionStyleNone;
+            sliderCell.contentView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 20, 12, 20);
+            UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[header, slider]];
+            stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 4; stack.translatesAutoresizingMaskIntoConstraints = NO;
+            [sliderCell.contentView addSubview:stack];
+            UILayoutGuide *margins = sliderCell.contentView.layoutMarginsGuide;
+            [NSLayoutConstraint activateConstraints:@[
+                [stack.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor], [stack.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
+                [stack.topAnchor constraintEqualToAnchor:margins.topAnchor], [stack.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+                [slider.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+            ]];
+            return sliderCell;
+        } else if (indexPath.row == 3) {
             cell.accessoryView = nil;
             cell.textLabel.text = NSLocalizedString(@"Help", nil);
         }
@@ -181,7 +217,7 @@
         [self applyDetectionPreferences];
     }
     
-    if (section == 2 && [indexPath row] == 2) {
+    if (section == 2 && [indexPath row] == 3) {
         [self.tableView deselectRowAtIndexPath:indexPath animated:YES];
         
         NSString *title = NSLocalizedString(@"Voice Activity Help", nil);
@@ -206,12 +242,40 @@
 #pragma mark - Actions
 
 - (void) vadBelowChanged:(UISlider *)sender {
-    [[NSUserDefaults standardUserDefaults] setObject:[NSNumber numberWithFloat:[sender value]] forKey:@"AudioVADBelow"];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    float below = sender.value;
+    float above = [defaults floatForKey:@"AudioVADAbove"];
+    [defaults setFloat:below forKey:@"AudioVADBelow"];
+    if (below > above) {
+        [defaults setFloat:below forKey:@"AudioVADAbove"];
+        UISlider *aboveSlider = (UISlider *)[self.tableView viewWithTag:2101];
+        if ([aboveSlider isKindOfClass:UISlider.class]) aboveSlider.value = below;
+    }
     [self applyDetectionPreferences];
 }
 
 - (void) vadAboveChanged:(UISlider *)sender {
-    [[NSUserDefaults standardUserDefaults] setObject:[NSNumber numberWithFloat:[sender value]] forKey:@"AudioVADAbove"];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    float above = sender.value;
+    float below = [defaults floatForKey:@"AudioVADBelow"];
+    [defaults setFloat:above forKey:@"AudioVADAbove"];
+    if (above < below) {
+        [defaults setFloat:above forKey:@"AudioVADBelow"];
+        UISlider *belowSlider = (UISlider *)[self.tableView viewWithTag:2100];
+        if ([belowSlider isKindOfClass:UISlider.class]) belowSlider.value = above;
+    }
+    [self applyDetectionPreferences];
+}
+
+- (void) vadHoldTimeChanged:(UISlider *)sender {
+    float hold = roundf(sender.value * 20.0f) / 20.0f;
+    hold = fminf(1.5f, fmaxf(0.0f, hold));
+    [NSUserDefaults.standardUserDefaults setFloat:hold forKey:@"AudioVADHoldTime"];
+    UIView *container = sender.superview;
+    UILabel *valueLabel = (UILabel *)[container viewWithTag:2001];
+    if ([valueLabel isKindOfClass:UILabel.class]) {
+        valueLabel.text = [NSString stringWithFormat:NSLocalizedString(@"%d ms", nil), (int)lrintf(hold * 1000.0f)];
+    }
     [self applyDetectionPreferences];
 }
 
@@ -223,6 +287,7 @@
     settings.vadKind = [[defaults stringForKey:@"AudioVADKind"] isEqualToString:@"snr"] ? MLVADKindSignalToNoise : MLVADKindAmplitude;
     settings.vadMin = [defaults floatForKey:@"AudioVADBelow"];
     settings.vadMax = [defaults floatForKey:@"AudioVADAbove"];
+    settings.vadHoldTime = [defaults objectForKey:@"AudioVADHoldTime"] ? [defaults floatForKey:@"AudioVADHoldTime"] : 0.35f;
     [audio updateAudioSettings:&settings];
 }
 

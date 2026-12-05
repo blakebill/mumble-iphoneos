@@ -9,7 +9,6 @@
 #import "MUFavouriteServer.h"
 #import "MUFavouriteServerListController.h"
 #import "MUFavouriteServerEditViewController.h"
-#import "MUServerRootViewController.h"
 #import "MUConnectionController.h"
 #import "MUServerCell.h"
 
@@ -48,6 +47,7 @@
     _tableView.dataSource = self; _tableView.delegate = self;
     _tableView.rowHeight = UITableViewAutomaticDimension; _tableView.estimatedRowHeight = 64;
     _tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    _tableView.cellLayoutMarginsFollowReadableWidth = YES;
     _tableView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_tableView];
     [NSLayoutConstraint activateConstraints:@[
@@ -152,8 +152,9 @@
                                                                     preferredStyle:UIAlertControllerStyleAlert];
         
         [alertCtrl addTextFieldWithConfigurationHandler:^(UITextField* textField) {
-            [textField setText:[MUDatabase usernameForServerWithHostname:[serverItem objectForKey:@"ip"]
-                                                                    port:[[serverItem objectForKey:@"port"] intValue]]];
+            NSString *remembered = [MUDatabase usernameForServerWithHostname:[serverItem objectForKey:@"ip"]
+                                                                        port:[[serverItem objectForKey:@"port"] intValue]];
+            [textField setText:remembered.length ? remembered : [[NSUserDefaults standardUserDefaults] stringForKey:@"DefaultUserName"]];
         }];
         
         [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil)
@@ -167,10 +168,12 @@
                                    port:[[serverItem objectForKey:@"port"] intValue]
                            withUsername:[[[alertCtrl textFields] firstObject] text]
                             andPassword:nil
+                            displayName:[serverItem objectForKey:@"name"]
+                            channelPath:nil
                withParentViewController:self];
         }]];
 
-        [self presentViewController:alertCtrl animated:YES completion:nil];
+        MUPresentTextFieldAlert(self, alertCtrl);
     }]];
     
     [self presentViewController:sheetCtrl animated:YES completion:nil];
@@ -184,6 +187,7 @@
     [favServ setUserName:[MUDatabase usernameForServerWithHostname:[serverItem objectForKey:@"ip"] port:[[serverItem objectForKey:@"port"] intValue]]];
 
     UINavigationController *modalNav = [[UINavigationController alloc] init];
+    modalNav.modalPresentationStyle = UIModalPresentationFormSheet;
     MUFavouriteServerEditViewController *editView = [[MUFavouriteServerEditViewController alloc] initInEditMode:NO withContentOfFavouriteServer:favServ];
 
     [editView setTarget:self];
@@ -218,9 +222,15 @@
     __weak MUCountryServerListController *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSMutableArray *matches = [NSMutableArray array];
-        for (NSDictionary *server in servers)
-            if (!term.length || [server[@"name"] rangeOfString:term options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound || [server[@"ip"] rangeOfString:term options:NSCaseInsensitiveSearch].location != NSNotFound)
+        for (NSDictionary *server in servers) {
+            NSString *name = [server[@"name"] isKindOfClass:NSString.class] ? server[@"name"] : @"";
+            NSString *ip = [server[@"ip"] isKindOfClass:NSString.class] ? server[@"ip"] : @"";
+            if (!term.length ||
+                (name.length && [name rangeOfString:term options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound) ||
+                (ip.length && [ip rangeOfString:term options:NSCaseInsensitiveSearch].location != NSNotFound)) {
                 [matches addObject:server];
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             MUCountryServerListController *controller = weakSelf;
             if (!controller || generation != controller->_searchGeneration) return;

@@ -6,7 +6,6 @@
 #import "MUPublicServerList.h"
 #import "MUPublicServerListController.h"
 #import "MUCountryServerListController.h"
-#import "MUImage.h"
 
 @interface MUPublicServerListController () {
     MUPublicServerList        *_serverList;
@@ -22,17 +21,20 @@
     return self;
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:MUPublicServerListDidUpdateNotification object:nil];
+}
+
 - (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:YES];
+    [super viewWillAppear:animated];
 
     self.navigationItem.title = NSLocalizedString(@"Public Servers", nil);
     
     self.tableView.backgroundView = nil;
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
+    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
 
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:MUPublicServerListDidUpdateNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(serverListDidUpdate:) name:MUPublicServerListDidUpdateNotification object:nil];
 
     if (![_serverList isParsed]) {
@@ -64,7 +66,7 @@
 }
 
 - (void) viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:YES];
+    [super viewDidAppear:animated];
     [self reloadServerList];
 }
 

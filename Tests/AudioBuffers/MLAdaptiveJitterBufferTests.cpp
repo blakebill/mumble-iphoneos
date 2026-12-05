@@ -39,4 +39,17 @@ int main(){
     auto invalid=packet(0);invalid.bytes.resize(8193);assert(!bounded.push(invalid,6));
     invalid=packet(0);invalid.ticks=13;assert(!bounded.push(invalid,6));
     std::puts("PASS jitter: burst/age/data bounds prevent growing playback latency");
+    MLAdaptiveJitterBuffer wakeup;
+    assert(wakeup.push(packet(0),1.11));
+    for(unsigned i=1;i<=5;i++)assert(wakeup.push(packet(i*2),1.11+i*.002));
+    unsigned nextSteady=6,delivered=0;
+    for(double t=1.12;t<=1.55;t+=.01){
+        while(nextSteady<=15 && 1.12+(nextSteady-5)*.02<=t+1e-9){
+            assert(wakeup.push(packet(nextSteady*2),1.12+(nextSteady-5)*.02));
+            ++nextSteady;
+        }
+        while(auto p=wakeup.pop(t)){assert(p->sequence==delivered*2);++delivered;}
+    }
+    assert(delivered==16);
+    std::puts("PASS jitter: delayed first packet re-anchors without dropping follow-up utterance frames");
 }

@@ -7,13 +7,12 @@
 
 #import "MUDatabase.h"
 #import "MUFavouriteServer.h"
-#import "MUImage.h"
 
 @interface MUFavouriteServerEditViewController () {
     BOOL               _editMode;
     BOOL               _quickConnect;
     MUFavouriteServer  *_favourite;
-    id                 _target;
+    __weak id          _target;
     SEL                _doneAction;
 
     UITableViewCell    *_descriptionCell;
@@ -27,11 +26,10 @@
     UITableViewCell    *_passwordCell;
     UITextField        *_passwordField;
 
-    UITextField        *_activeTextField;
     UITableViewCell    *_activeCell;
 }
 - (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView;
-- (BOOL)canQuickConnect;
+- (BOOL)hasValidServerInput;
 - (void)notifyDone;
 @end
 
@@ -166,7 +164,7 @@
     return self;
 }
 
-- (BOOL)canQuickConnect {
+- (BOOL)hasValidServerInput {
     NSString *host = [_addressField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString *port = [_portField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     BOOL validPort = !port.length || ([port rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location == NSNotFound && port.length <= 5 && port.integerValue > 0 && port.integerValue <= 65535);
@@ -215,13 +213,12 @@
         cancelButton.image = [UIImage systemImageNamed:@"xmark"];
         doneButton.title = NSLocalizedString(@"Connect", nil);
         doneButton.image = [UIImage systemImageNamed:@"arrow.right"];
-        doneButton.enabled = [self canQuickConnect];
     }
+    doneButton.enabled = [self hasValidServerInput];
 }
 
 - (void) viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 #pragma mark -
@@ -249,11 +246,17 @@
 }
 
 - (void) doneClicked:(id)sender {
+    if (![self hasValidServerInput]) return;
+    NSString *host = [_addressField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([host hasPrefix:@"["] && [host hasSuffix:@"]"] && host.length > 2) {
+        host = [host substringWithRange:NSMakeRange(1, host.length - 2)];
+    }
+    NSString *portText = [_portField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSUInteger port = portText.length ? (NSUInteger)portText.integerValue : 64738;
+    NSString *username = [_usernameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (_quickConnect) {
-        if (![self canQuickConnect]) return;
-        _favourite.hostName = [_addressField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        _favourite.port = _portField.text.integerValue ?: 64738;
-        NSString *username = [_usernameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        _favourite.hostName = host;
+        _favourite.port = port;
         _favourite.userName = username.length ? username : [NSUserDefaults.standardUserDefaults stringForKey:@"DefaultUserName"];
         _favourite.password = _passwordField.text;
         [self.view endEditing:YES];
@@ -262,19 +265,19 @@
         [self.navigationController dismissViewControllerAnimated:YES completion:^{ [self notifyDone]; }];
         return;
     }
-    // Perform some basic tidying up. For example, for the port field, we
-    // want the default port number to be used if it wasn't filled out.
-    if ([_favourite displayName] == nil) {
-        [_favourite setDisplayName:NSLocalizedString(@"Mumble Server", nil)];
+    NSString *description = [_descriptionField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    _favourite.displayName = description.length ? description : NSLocalizedString(@"Mumble Server", nil);
+    _favourite.hostName = host;
+    _favourite.port = port;
+    _favourite.userName = username;
+    _favourite.password = _passwordField.text;
+    [self.view endEditing:YES];
+    self.navigationItem.rightBarButtonItem.enabled = NO;
+    if (self.navigationController.presentingViewController) {
+        [self.navigationController dismissViewControllerAnimated:YES completion:^{ [self notifyDone]; }];
+    } else {
+        [self notifyDone];
     }
-    if ([_favourite port] == 0) {
-        [_favourite setPort:64738];
-    }
-
-    // Get rid of oureslves and call back to our target to tell it that
-    // we're done.
-    [[self navigationController] dismissViewControllerAnimated:YES completion:nil];
-    [self notifyDone];
 }
 
 - (void)notifyDone {
@@ -315,7 +318,6 @@
 #pragma mark Text field actions
 
 - (void) textFieldBeganEditing:(UITextField *)sender {
-    _activeTextField = sender;
     if (sender == _descriptionField) {
         _activeCell = _descriptionCell;
     } else if (sender == _addressField) {
@@ -330,7 +332,7 @@
 }
 
 - (void) textFieldEndedEditing:(UITextField *)sender {
-    _activeTextField = nil;
+    (void)sender;
 }
 
 - (void) textFieldDidChange:(UITextField *)sender {
@@ -345,34 +347,29 @@
     } else if (sender == _passwordField) {
         [_favourite setPassword:[sender text]];
     }
-    if (_quickConnect) self.navigationItem.rightBarButtonItem.enabled = [self canQuickConnect];
+    self.navigationItem.rightBarButtonItem.enabled = [self hasValidServerInput];
 }
 
 - (void) textFieldDidEndOnExit:(UITextField *)sender {
     if (sender == _descriptionField) {
         [_addressField becomeFirstResponder];
-        _activeTextField = _addressField;
         _activeCell = _addressCell;
     } else if (sender == _addressField) {
         [_portField becomeFirstResponder];
-        _activeTextField = _portField;
         _activeCell = _portCell;
     } else if (sender == _portField) {
         [_usernameField becomeFirstResponder];
-        _activeTextField = _usernameField;
         _activeCell = _usernameCell;
     } else if (sender == _usernameField) {
         [_passwordField becomeFirstResponder];
-        _activeTextField = _passwordField;
         _activeCell = _passwordCell;
     } else if (sender == _passwordField) {
         [_passwordField resignFirstResponder];
-        _activeTextField = nil;
         _activeCell = nil;
     }
     if (self->_activeCell) {
-        [self.tableView scrollToRowAtIndexPath:[self.tableView indexPathForCell:_activeCell]
-                              atScrollPosition:UITableViewScrollPositionBottom animated:YES];
+        NSIndexPath *idx = [self.tableView indexPathForCell:_activeCell];
+        if (idx) [self.tableView scrollToRowAtIndexPath:idx atScrollPosition:UITableViewScrollPositionBottom animated:YES];
     }
 }
 

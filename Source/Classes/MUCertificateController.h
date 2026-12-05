@@ -11,8 +11,6 @@ FOUNDATION_EXPORT NSNotificationName const MUCertificatesDidChangeNotification;
 + (MLCertificate *) certificateWithPersistentRef:(NSData *)persistentRef;
 + (OSStatus) deleteCertificateWithPersistentRef:(NSData *)persistentRef;
 
-+ (NSString *) fingerprintFromHexString:(NSString *)hexDigest;
-
 + (void) setDefaultCertificateByPersistentRef:(NSData *)persistentRef;
 + (MLCertificate *) defaultCertificate;
 

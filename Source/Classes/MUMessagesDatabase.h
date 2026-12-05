@@ -2,12 +2,23 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
+#import <UIKit/UIKit.h>
+
 @class MLTextMessage;
 @class MUTextMessage;
 
 @interface MUMessagesDatabase : NSObject
 @property(nonatomic,copy) void (^messageDidLoad)(NSInteger row, MUTextMessage *message);
 - (void)addMessage:(MLTextMessage *)msg withHeading:(NSString *)heading andSentBySelf:(BOOL)selfSent completion:(void (^)(void))completion;
+- (void)addMessage:(MLTextMessage *)msg
+       withHeading:(NSString *)heading
+        senderName:(NSString *)senderName
+     senderSession:(NSUInteger)senderSession
+        clusterKey:(NSString *)clusterKey
+   isDirectMessage:(BOOL)isDirectMessage
+isCustomDestination:(BOOL)isCustomDestination
+        sentBySelf:(BOOL)selfSent
+        completion:(void (^)(MUTextMessage *storedMessage))completion;
 - (MUTextMessage *) messageAtIndex:(NSInteger)row;
 - (void)prefetchMessagesAtIndexes:(NSIndexSet *)indexes;
 - (void)cancelPrefetchAtIndexes:(NSIndexSet *)indexes;

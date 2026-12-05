@@ -16,9 +16,9 @@
 "1 attachment" = "1 вложение";
 "1 image" = "1 изображение";
 "1 member" = "1 участник";
-"16 kbit/s, 60 ms audio per packet" = "16 кбит/с, 60 мс звука в пакете";
-"40 kbit/s, 20 ms audio per packet" = "40 кбит/с, 20 мс звука в пакете";
-"72 kbit/s, 10 ms audio per packet" = "72 кбит/с, 10 мс звука в пакете";
+"24 kbit/s, 40 ms audio per packet" = "24 кбит/с, 40 мс звука в пакете";
+"48 kbit/s, 20 ms audio per packet" = "48 кбит/с, 20 мс звука в пакете";
+"96 kbit/s, 20 ms audio per packet" = "96 кбит/с, 20 мс звука в пакете";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "Сертификат подтверждает вашу личность на серверах. Создайте новый или импортируйте существующий.";
 "A certificate is needed to connect to this server" = "Для подключения к этому серверу нужен сертификат";
 "A certificate with the same name already exist." = "Сертификат с таким именем уже существует.";
@@ -74,7 +74,6 @@
 "Create" = "Создать";
 "Current Certificate" = "Текущий сертификат";
 "Current Channel" = "Текущий канал";
-"Custom" = "Другой";
 "Delete" = "Удалить";
 "Delete Certificate Chain" = "Удалить цепочку сертификатов";
 "Delete Favourite" = "Удалить из избранного";
@@ -277,7 +276,7 @@
 "Voice Activity" = "Голосовая активность";
 "Voice Activity Help" = "Справка по определению речи";
 "Voice Isolation" = "Изоляция голоса";
-"Voice Processing" = "Обработка голоса";
+"Original Sound" = "Оригинальный звук";
 "Website" = "Веб-сайт";
 "Welcome" = "Добро пожаловать";
 "Welcome Message" = "Приветственное сообщение";
@@ -291,7 +290,7 @@
 "You were banned" = "Вы заблокированы";
 "You were kicked" = "Вы исключены";
 "Your certificate" = "Ваш сертификат";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS управляет эхоподавлением, шумоподавлением и уровнем микрофона. Режим микрофона можно выбрать до подключения. Доступность зависит от устройства и аудиомаршрута.";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "Использует обработку голосовых вызовов iOS для эхоподавления, шумоподавления и регулировки уровня микрофона. Включите «Оригинальный звук» для более насыщенного звучания или выберите режим микрофона до подключения.";
 "—" = "—";
 "Quick Connect" = "Быстрое подключение";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "Политика конфиденциальности";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "Переключить сервер?";
+"Disconnect from the current server and connect to %@?" = "Отключиться от текущего сервера и подключиться к %@?";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "Выбрать динамик, разговорный динамик или устройство Bluetooth";
+"Toggle Mute" = "Включить/выключить микрофон";
+"Toggle Deafen" = "Включить/выключить звук";
+"Hold Time" = "Время удержания";
+"%d ms" = "%d мс";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "Ответить";
+"Replying to %@" = "Ответ для %@";
+"Direct Message" = "Личное сообщение";
+"View Image" = "Посмотреть изображение";
+"Open Link" = "Открыть ссылку";
+"Send with Effect" = "Отправить с эффектом";
+"Slam" = "Громко";
+"Gentle" = "Тихо";
+"Invisible Ink" = "Невидимые чернила";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "Микрофон Bluetooth";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "Отключите микрофон Bluetooth, чтобы использовать микрофон iPhone вместе со звуком Bluetooth высокого качества.";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "Записывает широкополосный звук с массива микрофонов iPhone без фильтрации вызовов и использует аппаратное эхоподавление на поддерживаемых устройствах. Отключите в шумной обстановке или при появлении эха.";
+"Hardware Echo Cancellation: Active" = "Аппаратное эхоподавление: Активно";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "Аппаратное эхоподавление: Неактивно (рекомендуются наушники)";
+"Hardware Echo Cancellation: Available on built-in speaker" = "Аппаратное эхоподавление: Доступно на встроенном динамике";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Аппаратное эхоподавление: Недоступно на этом устройстве (рекомендуются наушники)";

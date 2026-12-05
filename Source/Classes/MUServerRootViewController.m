@@ -5,13 +5,13 @@
 #import "MUServerRootViewController.h"
 #import "MUApplicationDelegate.h"
 #import "MUServerViewController.h"
-#import "MUServerCertificateTrustViewController.h"
 #import "MUAccessTokenViewController.h"
 #import "MUCertificateViewController.h"
 #import "MUNotificationController.h"
 #import "MUConnectionController.h"
 #import "MUMessagesViewController.h"
-#import "MUDatabase.h"
+
+#import <AVKit/AVKit.h>
 
 #import "MLClient.h"
 
@@ -115,6 +115,8 @@ static BOOL MUVoiceControlsOnLeft(UITraitCollection *traits, UIUserInterfaceLayo
     UISegmentedControl          *_segmentedControl;
     UIBarButtonItem             *_menuButton;
     UIBarButtonItem             *_paneButton;
+    AVRoutePickerView           *_routePickerView;
+    UIBarButtonItem             *_routePickerButton;
     UIDeferredMenuElement       *_menuActions;
     UIBarButtonItem             *_disconnectButton;
     UIView                      *_sideVoiceControls;
@@ -128,7 +130,7 @@ static BOOL MUVoiceControlsOnLeft(UITraitCollection *traits, UIUserInterfaceLayo
     UIViewController            *_arrangementController;
     NSLayoutConstraint          *_arrangementBottom;
     MUServerSecondaryViewController *_secondaryView;
-    BOOL                         _showingBothPanes, _usingFoldedControls, _usingBookLayout, _usingVerticalLayout, _usingSideVoiceControls, _usingNativeVoiceControls, _updatingLayout;
+    BOOL                         _showingBothPanes, _usingFoldedControls, _usingBookLayout, _usingVerticalLayout, _usingSideVoiceControls, _usingNativeVoiceControls, _updatingLayout, _spacebarPTTActive;
     NSInteger                    _lastVerticalBarEdge;
     CGRect                       _keyboardFrameInScreen;
     BOOL                         _hasKeyboardFrame;
@@ -225,6 +227,15 @@ static BOOL MUVoiceControlsOnLeft(UITraitCollection *traits, UIUserInterfaceLayo
     _paneButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"rectangle.split.2x1"] menu:[UIMenu menuWithChildren:@[panes]]];
     _paneButton.title = [NSString stringWithFormat:@"%@ / %@", NSLocalizedString(@"Server", nil), NSLocalizedString(@"Messages", nil)];
     
+    _routePickerView = [[AVRoutePickerView alloc] initWithFrame:CGRectMake(0, 0, 36, 36)];
+    _routePickerView.prioritizesVideoDevices = NO;
+    _routePickerView.tintColor = UIColor.labelColor;
+    _routePickerView.activeTintColor = UIColor.tintColor;
+    _routePickerView.accessibilityLabel = NSLocalizedString(@"Audio Output", nil);
+    _routePickerView.accessibilityHint = NSLocalizedString(@"Choose speaker, receiver, or Bluetooth audio device", nil);
+    _routePickerButton = [[UIBarButtonItem alloc] initWithCustomView:_routePickerView];
+    _routePickerButton.accessibilityLabel = NSLocalizedString(@"Audio Output", nil);
+
     _disconnectButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"xmark"] style:UIBarButtonItemStylePlain target:self action:@selector(disconnectButtonClicked:)];
     _disconnectButton.tintColor = UIColor.systemRedColor;
     _disconnectButton.accessibilityLabel = NSLocalizedString(@"Disconnect", nil);
@@ -318,17 +329,58 @@ static UIView *MUFirstResponderInView(UIView *view) {
     if (!self.viewIfLoaded.window || [notification.userInfo[UIKeyboardIsLocalUserInfoKey] isEqual:@NO]) return;
     _keyboardFrameInScreen = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
     _hasKeyboardFrame = YES;
-    [self.view setNeedsLayout];
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
+    if (@available(iOS 27.1, *)) {
+        if ([self.view reservedRegionsOfKind:UIViewReservedRegionKind.divisionRegionKind].count > 0) {
+            NSTimeInterval duration = [notification.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+            UIViewAnimationCurve curve = (UIViewAnimationCurve)[notification.userInfo[UIKeyboardAnimationCurveUserInfoKey] integerValue];
+            [self.view setNeedsLayout];
+            if (duration > 0.0 && !UIAccessibilityIsReduceMotionEnabled()) {
+                [UIView animateWithDuration:duration delay:0 options:((UIViewAnimationOptions)curve << 16) | UIViewAnimationOptionBeginFromCurrentState animations:^{
+                    [self.view layoutIfNeeded];
+                } completion:nil];
+            }
+        }
+    }
+#endif
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!MUFirstResponderInView(self.viewIfLoaded.window)) [self becomeFirstResponder];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self cancelActivePushToTalk];
+}
+
+- (void)cancelActivePushToTalk {
+    _spacebarPTTActive = NO;
+    [_serverView cancelPushToTalk];
+}
+
+- (BOOL)resignFirstResponder {
+    if (_spacebarPTTActive) [self cancelActivePushToTalk];
+    return [super resignFirstResponder];
+}
+
+- (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)flag completion:(void (^)(void))completion {
+    [self cancelActivePushToTalk];
+    [super presentViewController:viewControllerToPresent animated:flag completion:completion];
 }
 
 - (void)voiceModeDidChange:(NSNotification *)notification {
+    _spacebarPTTActive = NO;
     if (_usingSideVoiceControls || _usingNativeVoiceControls) [_serverView refreshVoiceControls];
     [self updateVoiceToolbar];
     [self.viewIfLoaded setNeedsLayout];
 }
 
 - (void)voiceSceneWillDeactivate:(NSNotification *)notification {
-    if (notification.object == self.viewIfLoaded.window.windowScene) [_serverView cancelPushToTalk];
+    if (notification.object == self.viewIfLoaded.window.windowScene) {
+        [self cancelActivePushToTalk];
+    }
 }
 
 - (void)updateConversationLayout {
@@ -351,9 +403,11 @@ static UIView *MUFirstResponderInView(UIView *view) {
         CGFloat availableBottom = CGRectGetMaxY(usable);
         if (responder) {
             availableBottom = MIN(availableBottom, CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame) - pttHeight);
-            // A keyboard on the lower display may not invalidate the navigation
-            // container's guide. Resolve its system frame in this scene as well.
-            if (_hasKeyboardFrame) {
+            // A keyboard on the lower display of a foldable device may not invalidate
+            // the navigation container's guide. Only apply the raw end-frame override
+            // when a fold division region is present so standard devices track
+            // keyboardLayoutGuide smoothly frame-by-frame without snapping at t=0.
+            if (_hasKeyboardFrame && [self.view reservedRegionsOfKind:UIViewReservedRegionKind.divisionRegionKind].count > 0) {
                 CGRect keyboard = [self.view convertRect:_keyboardFrameInScreen fromCoordinateSpace:self.view.window.windowScene.screen.coordinateSpace];
                 if (!CGRectIsEmpty(CGRectIntersection(usable, keyboard)) && keyboard.size.width >= usable.size.width * .5)
                     availableBottom = MIN(availableBottom, CGRectGetMinY(keyboard) - pttHeight);
@@ -416,7 +470,7 @@ static UIView *MUFirstResponderInView(UIView *view) {
         sideVoiceControls == _usingSideVoiceControls && nativeVoiceControls == _usingNativeVoiceControls && verticalBarEdge == _lastVerticalBarEdge &&
         _segmentIndex == _segmentedControl.selectedSegmentIndex) return;
     _updatingLayout = YES;
-    [MLAudio.sharedAudio setForceTransmit:NO];
+    [self cancelActivePushToTalk];
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
     if (@available(iOS 27.1, *)) {
         _showingBothPanes = wide;
@@ -430,20 +484,23 @@ static UIView *MUFirstResponderInView(UIView *view) {
         if (wide || foldedControls) {
             _conversationContainer.navigationItem.titleView = nil;
             _conversationContainer.navigationItem.title = nil;
-            _conversationContainer.navigationItem.rightBarButtonItem = nil;
+            if (verticalBarEdge != UIVerticalBarEdgeUnspecified) {
+                _conversationContainer.navigationItem.rightBarButtonItems = nil;
+                _conversationContainer.navigationItem.rightBarButtonItem = nil;
+            }
         } else {
             if (responder) _segmentedControl.selectedSegmentIndex = 1;
             [self applyNavigationItemsToViewController:_conversationContainer];
         }
-        if (wide || foldedControls || _segmentedControl.selectedSegmentIndex == 1) {
-            _unreadMessages = 0;
-            [self updateUnreadMessageCount];
-            [MUApplicationDelegate setApplicationBadgeCount:0];
-        }
-        _segmentIndex = _segmentedControl.selectedSegmentIndex;
         [self updateNativeArrangement];
     }
 #endif
+    if (wide || foldedControls || _segmentedControl.selectedSegmentIndex == 1) {
+        _unreadMessages = 0;
+        [self updateUnreadMessageCount];
+        [MUApplicationDelegate setApplicationBadgeCount:0];
+    }
+    _segmentIndex = _segmentedControl.selectedSegmentIndex;
     _updatingLayout = NO;
     if (responder) {
         __weak UIView *weakResponder = responder;
@@ -479,7 +536,10 @@ static UIView *MUFirstResponderInView(UIView *view) {
             if (splitPanes) {
                 properties.width.minimum = [UISplitArrangementDimension absoluteDimension:280];
                 properties.height.minimum = [UISplitArrangementDimension absoluteDimension:240];
-                if (index == 0 && !_usingBookLayout) properties.width.preferred = [UISplitArrangementDimension fractionalDimension:.42];
+                if (index == 0 && !_usingBookLayout && !_usingVerticalLayout) {
+                    properties.width.preferred = [UISplitArrangementDimension fractionalDimension:.36];
+                    properties.width.maximum = [UISplitArrangementDimension absoluteDimension:420];
+                }
             } else {
                 UISplitArrangementDimension *zero = [UISplitArrangementDimension absoluteDimension:0];
                 properties.width.minimum = zero;
@@ -591,20 +651,26 @@ static UIView *MUFirstResponderInView(UIView *view) {
 
 - (void) applyNavigationItemsToViewController:(UIViewController *)controller {
     controller.navigationItem.prompt=_reconnectStatus;
-    controller.navigationItem.titleView = _segmentedControl;
     controller.navigationItem.leftBarButtonItem = _disconnectButton;
+    BOOL showRoutePickerInNavBar = _showingBothPanes || _usingFoldedControls;
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270100
     if (@available(iOS 27.1, *)) {
         // A custom title view cannot become a vertical bar item. Keep both
         // destinations available using a native, labelled symbol menu instead.
         BOOL vertical = self.traitCollection.verticalBarEdge != UIVerticalBarEdgeUnspecified;
-        controller.navigationItem.titleView = vertical ? nil : _segmentedControl;
-        controller.navigationItem.rightBarButtonItem = vertical ? _paneButton : nil;
+        controller.navigationItem.titleView = (vertical || showRoutePickerInNavBar) ? nil : _segmentedControl;
+        if (vertical) {
+            controller.navigationItem.rightBarButtonItems = nil;
+            controller.navigationItem.rightBarButtonItem = _paneButton;
+        } else {
+            controller.navigationItem.rightBarButtonItems = (showRoutePickerInNavBar && _routePickerButton) ? @[_routePickerButton] : nil;
+        }
         controller.navigationItem.additionalOverflowItems = _menuActions;
     } else
 #endif
     {
-        controller.navigationItem.rightBarButtonItem = _menuButton;
+        controller.navigationItem.titleView = showRoutePickerInNavBar ? nil : _segmentedControl;
+        controller.navigationItem.rightBarButtonItems = (showRoutePickerInNavBar && _routePickerButton) ? @[_menuButton, _routePickerButton] : @[_menuButton];
     }
 }
 
@@ -645,9 +711,8 @@ static UIView *MUFirstResponderInView(UIView *view) {
         [self updateUnreadMessageCount];
         [MUApplicationDelegate setApplicationBadgeCount:0];
     }
-
-
-    [[MLAudio sharedAudio] setForceTransmit:NO];
+    _segmentIndex = _segmentedControl.selectedSegmentIndex;
+    [self cancelActivePushToTalk];
 }
 
 #pragma mark - MLConnection delegate
@@ -656,7 +721,7 @@ static UIView *MUFirstResponderInView(UIView *view) {
     NSString *status=[NSString stringWithFormat:NSLocalizedString(@"Reconnecting… (attempt %lu)",nil),(unsigned long)attempt];
     _reconnectStatus=status;self.topViewController.navigationItem.prompt=status;
     [_messagesView setConnectionReconnecting:YES];
-    [_serverView cancelPushToTalk];
+    [self cancelActivePushToTalk];
 }
 - (void)connectionDidRestoreSession:(MLConnection *)connection {
     _reconnectStatus=nil;self.topViewController.navigationItem.prompt=nil;
@@ -672,11 +737,12 @@ static UIView *MUFirstResponderInView(UIView *view) {
 
 - (void) serverModel:(MLServerModel *)model userKicked:(MLUser *)user byUser:(MLUser *)actor forReason:(NSString *)reason {
     if (user == [model connectedUser]) {
-        NSString *reasonMsg = reason ? reason : NSLocalizedString(@"(No reason)", nil);
+        NSString *reasonMsg = reason.length ? reason : NSLocalizedString(@"(No reason)", nil);
+        NSString *actorName = actor.userName.length ? actor.userName : NSLocalizedString(@"Server", nil);
         NSString *title = NSLocalizedString(@"You were kicked", nil);
         NSString *alertMsg = [NSString stringWithFormat:
                                 NSLocalizedString(@"Kicked by %@ for reason: \"%@\"", @"Kicked by user for reason"),
-                                    [actor userName], reasonMsg];
+                                    actorName, reasonMsg];
         
         [self requestDisconnectWithTitle:title message:alertMsg];
     }
@@ -684,11 +750,12 @@ static UIView *MUFirstResponderInView(UIView *view) {
 
 - (void) serverModel:(MLServerModel *)model userBanned:(MLUser *)user byUser:(MLUser *)actor forReason:(NSString *)reason {
     if (user == [model connectedUser]) {
-        NSString *reasonMsg = reason ? reason : NSLocalizedString(@"(No reason)", nil);
+        NSString *reasonMsg = reason.length ? reason : NSLocalizedString(@"(No reason)", nil);
+        NSString *actorName = actor.userName.length ? actor.userName : NSLocalizedString(@"Server", nil);
         NSString *title = NSLocalizedString(@"You were banned", nil);
         NSString *alertMsg = [NSString stringWithFormat:
                                 NSLocalizedString(@"Banned by %@ for reason: \"%@\"", nil),
-                                    [actor userName], reasonMsg];
+                                    actorName, reasonMsg];
         
         [self requestDisconnectWithTitle:title message:alertMsg];
     }
@@ -723,7 +790,7 @@ static UIView *MUFirstResponderInView(UIView *view) {
 }
 
 - (void) serverModel:(MLServerModel *)model invalidUsernameErrorForName:(NSString *)name {
-    if (name == nil) {
+    if (!name.length) {
         [[MUNotificationController sharedController] addNotification:NSLocalizedString(@"Invalid username", nil) fromViewController:self];
     } else {
         [[MUNotificationController sharedController] addNotification:[NSString stringWithFormat:NSLocalizedString(@"Invalid username: %@", nil), name] fromViewController:self];
@@ -735,7 +802,7 @@ static UIView *MUFirstResponderInView(UIView *view) {
 }
 
 - (void) serverModel:(MLServerModel *)model permissionDeniedForReason:(NSString *)reason {
-    if (reason == nil) {
+    if (!reason.length) {
         [[MUNotificationController sharedController] addNotification:NSLocalizedString(@"Permission denied", nil) fromViewController:self];
     } else {
         [[MUNotificationController sharedController] addNotification:[NSString stringWithFormat:
@@ -788,6 +855,7 @@ static UIView *MUFirstResponderInView(UIView *view) {
         if (!controller) return;
         MUAccessTokenViewController *tokenViewController = [[MUAccessTokenViewController alloc] initWithServerModel:controller->_model];
         UINavigationController *navCtrl = [[UINavigationController alloc] initWithRootViewController:tokenViewController];
+        navCtrl.modalPresentationStyle = UIModalPresentationFormSheet;
         [controller presentViewController:navCtrl animated:YES completion:nil];
     }]];
     
@@ -797,6 +865,7 @@ static UIView *MUFirstResponderInView(UIView *view) {
             if (!controller) return;
             MUCertificateViewController *certView = [[MUCertificateViewController alloc] initWithCertificates:[controller->_model serverCertificates]];
             UINavigationController *navCtrl = [[UINavigationController alloc] initWithRootViewController:certView];
+            navCtrl.modalPresentationStyle = UIModalPresentationFormSheet;
             UIBarButtonItem *doneButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                                                                                         target:controller
                                                                                         action:@selector(childDoneButton:)];
@@ -839,11 +908,103 @@ static UIView *MUFirstResponderInView(UIView *view) {
             if (controller) [controller->_messagesView clearAllMessages];
         }]];
     }
+
+    if (_connection.connected && (_connection.udpPackets > 0 || _connection.tcpPackets > 0)) {
+        BOOL useUDP = _connection.udpActive && _connection.udpPackets > 0;
+        NSString *primaryPing = useUDP
+            ? [NSString stringWithFormat:@"UDP · %.0f ms", _connection.udpPingAverage]
+            : [NSString stringWithFormat:@"TCP · %.0f ms", _connection.tcpPingAverage];
+        UIAction *pingStatus = [UIAction actionWithTitle:primaryPing
+                                                   image:[UIImage systemImageNamed:@"network"]
+                                              identifier:@"connection_ping_status"
+                                                 handler:^(__kindof UIAction *action) {}];
+        pingStatus.attributes = UIMenuElementAttributesDisabled;
+        if (useUDP && _connection.tcpPackets > 0) {
+            pingStatus.subtitle = [NSString stringWithFormat:@"TCP · %.0f ms", _connection.tcpPingAverage];
+        }
+        [actions addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[pingStatus]]];
+    }
     return actions;
 }
 
 - (void) childDoneButton:(id)sender {
     [[self presentedViewController] dismissViewControllerAnimated:YES completion:nil];
+}
+
+#pragma mark - Hardware Keyboard Shortcuts
+
+static BOOL MUIsEditingTextInWindow(UIWindow *window) {
+    UIView *responder = MUFirstResponderInView(window);
+    return responder && ([responder conformsToProtocol:@protocol(UITextInput)] ||
+                         [responder isKindOfClass:UITextField.class] ||
+                         [responder isKindOfClass:UITextView.class]);
+}
+
+- (BOOL)canBecomeFirstResponder {
+    return YES;
+}
+
+- (NSArray<UIKeyCommand *> *)keyCommands {
+    UIKeyCommand *toggleMute = [UIKeyCommand commandWithTitle:NSLocalizedString(@"Toggle Mute", nil)
+                                                        image:nil
+                                                       action:@selector(toggleMuteKeyCommand:)
+                                                        input:@"m"
+                                                modifierFlags:UIKeyModifierCommand
+                                                 propertyList:nil];
+    UIKeyCommand *toggleDeafen = [UIKeyCommand commandWithTitle:NSLocalizedString(@"Toggle Deafen", nil)
+                                                          image:nil
+                                                         action:@selector(toggleDeafenKeyCommand:)
+                                                          input:@"d"
+                                                  modifierFlags:UIKeyModifierCommand | UIKeyModifierShift
+                                                   propertyList:nil];
+    return @[toggleMute, toggleDeafen];
+}
+
+- (void)toggleMuteKeyCommand:(id)sender {
+    [_serverView toggleMicrophone:sender];
+}
+
+- (void)toggleDeafenKeyCommand:(id)sender {
+    [_serverView toggleSpeaker:sender];
+}
+
+- (BOOL)containsSpacebarPress:(NSSet<UIPress *> *)presses unmodifiedOnly:(BOOL)unmodifiedOnly {
+    for (UIPress *press in presses) {
+        UIKey *key = press.key;
+        if (!key || key.keyCode != UIKeyboardHIDUsageKeyboardSpacebar) continue;
+        if (unmodifiedOnly && (key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierControl | UIKeyModifierAlternate)) != 0) continue;
+        return YES;
+    }
+    return NO;
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    if (MLAudio.sharedAudio.transmitType == MLTransmitTypeToggle &&
+        !MUIsEditingTextInWindow(self.viewIfLoaded.window) &&
+        [self containsSpacebarPress:presses unmodifiedOnly:YES]) {
+        _spacebarPTTActive = YES;
+        [_serverView beginPushToTalk];
+        return;
+    }
+    [super pressesBegan:presses withEvent:event];
+}
+
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    if (_spacebarPTTActive && [self containsSpacebarPress:presses unmodifiedOnly:NO]) {
+        _spacebarPTTActive = NO;
+        [_serverView cancelPushToTalk];
+        return;
+    }
+    [super pressesEnded:presses withEvent:event];
+}
+
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    if (_spacebarPTTActive && [self containsSpacebarPress:presses unmodifiedOnly:NO]) {
+        _spacebarPTTActive = NO;
+        [_serverView cancelPushToTalk];
+        return;
+    }
+    [super pressesCancelled:presses withEvent:event];
 }
 
 @end

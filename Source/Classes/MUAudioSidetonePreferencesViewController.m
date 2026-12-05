@@ -4,14 +4,12 @@
 // license that can be found in the LICENSE file.
 
 #import "MUAudioSidetonePreferencesViewController.h"
-#import "MUImage.h"
+#import "MUApplicationDelegate.h"
 
 @implementation MUAudioSidetonePreferencesViewController
 
 - (id) init {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
-    }
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
     return self;
 }
 
@@ -97,12 +95,14 @@
 - (void) sidetoneStatusChanged:(UISwitch *)sidetoneSwitch {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setBool:[sidetoneSwitch isOn] forKey:@"AudioSidetone"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
     [[self tableView] reloadRowsAtIndexPaths:[NSArray arrayWithObject:[NSIndexPath indexPathForRow:1 inSection:0]] withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void) sidetoneVolumeChanged:(UISlider *)sidetoneSlider {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setFloat:[sidetoneSlider value] forKey:@"AudioSidetoneVolume"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
 }
 
 @end

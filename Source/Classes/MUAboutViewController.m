@@ -14,6 +14,7 @@
     self.title = NSLocalizedString(@"About", nil);
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 56;
+    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
 }
 
 - (void)viewWillAppear:(BOOL)animated {

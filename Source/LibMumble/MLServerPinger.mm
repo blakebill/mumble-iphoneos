@@ -8,15 +8,20 @@
 @implementation MLServerPinger {
     dispatch_queue_t _queue;
     dispatch_source_t _reader, _timer;
-    int _socket;
 }
 - (instancetype)initWithHostname:(NSString *)hostname port:(NSString *)port {
     if ((self=[super init])) {
-        _socket=-1; _queue=dispatch_queue_create("com.rubycore.mumble.libmumble.pinger",DISPATCH_QUEUE_SERIAL);
+        NSString *cleanHost = [hostname stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([cleanHost hasPrefix:@"["] && [cleanHost hasSuffix:@"]"] && cleanHost.length > 2) {
+            cleanHost = [cleanHost substringWithRange:NSMakeRange(1, cleanHost.length - 2)];
+        }
+        NSString *cleanPort = [port stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!cleanHost.length || !cleanPort.length) return self;
+        _queue=dispatch_queue_create("com.rubycore.mumble.libmumble.pinger",DISPATCH_QUEUE_SERIAL);
         __weak MLServerPinger *weakSelf=self;
         dispatch_async(_queue, ^{ @autoreleasepool {
             addrinfo hints{}; hints.ai_socktype=SOCK_DGRAM; hints.ai_family=AF_UNSPEC; addrinfo *addresses=nullptr;
-            if (getaddrinfo(hostname.UTF8String,port.UTF8String,&hints,&addresses)) return;
+            if (getaddrinfo(cleanHost.UTF8String,cleanPort.UTF8String,&hints,&addresses)) return;
             MLServerPinger *owner=weakSelf;
             if (!owner) { freeaddrinfo(addresses); return; }
             int fd=-1;
@@ -27,7 +32,7 @@
                 close(fd); fd=-1;
             }
             freeaddrinfo(addresses); if (fd<0) return;
-            fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK); owner->_socket=fd;
+            fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK);
             owner->_reader=dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,fd,0,owner->_queue);
             dispatch_source_set_cancel_handler(owner->_reader, ^{ close(fd); });
             dispatch_source_set_event_handler(owner->_reader, ^{

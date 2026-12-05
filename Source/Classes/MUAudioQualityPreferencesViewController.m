@@ -9,9 +9,7 @@
 @implementation MUAudioQualityPreferencesViewController
 
 - (id) init {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
-    }
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
     return self;
 }
 
@@ -60,15 +58,15 @@
     NSString *kind = nil;
     if ([indexPath row] == 0) {
         cell.textLabel.text = NSLocalizedString(@"Low", nil);
-        cell.detailTextLabel.text = NSLocalizedString(@"16 kbit/s, 60 ms audio per packet", nil);
+        cell.detailTextLabel.text = NSLocalizedString(@"24 kbit/s, 40 ms audio per packet", nil);
         kind = @"low";
     } else if ([indexPath row] == 1) {
         cell.textLabel.text = NSLocalizedString(@"Balanced", nil);
-        cell.detailTextLabel.text = NSLocalizedString(@"40 kbit/s, 20 ms audio per packet", nil);
+        cell.detailTextLabel.text = NSLocalizedString(@"48 kbit/s, 20 ms audio per packet", nil);
         kind = @"balanced";
     } else if ([indexPath row] == 2) {
         cell.textLabel.text = NSLocalizedString(@"High", nil);
-        cell.detailTextLabel.text = NSLocalizedString(@"72 kbit/s, 10 ms audio per packet", nil);
+        cell.detailTextLabel.text = NSLocalizedString(@"96 kbit/s, 20 ms audio per packet", nil);
         kind = @"high";
     }
 

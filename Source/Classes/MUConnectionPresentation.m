@@ -1,4 +1,5 @@
 #import "MUConnectionPresentation.h"
+#import "MUInterface.h"
 
 @implementation MUConnectionPresentation {
     NSUInteger _generation;
@@ -22,7 +23,15 @@
     if(generation!=_generation || !alert || !current() || !presenter.viewIfLoaded.window)return;
     UIViewController *presented=presenter.presentedViewController;
     if(presented==alert)return;
-    if(!presented){_presentedController=alert;[presenter presentViewController:alert animated:YES completion:nil];return;}
+    if(!presented){
+        _presentedController=alert;
+        if ([alert isKindOfClass:UIAlertController.class] && ((UIAlertController *)alert).textFields.count > 0) {
+            MUPresentTextFieldAlert(presenter, (UIAlertController *)alert);
+        } else {
+            [presenter presentViewController:alert animated:YES completion:nil];
+        }
+        return;
+    }
     __weak MUConnectionPresentation *weakSelf=self;
     dispatch_block_t dismiss=^{
         MUConnectionPresentation *owner=weakSelf;

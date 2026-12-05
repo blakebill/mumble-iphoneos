@@ -10,7 +10,7 @@
 class MLCaptureBufferQueue {
     static_assert(std::atomic_size_t::is_always_lock_free);
 public:
-    static constexpr size_t slotCount=4;
+    static constexpr size_t slotCount=8;
     struct Slot {
         AVAudioPCMBuffer *__strong buffer=nil;
         AudioBufferList *buffers=nullptr;

@@ -3,6 +3,7 @@
 // license that can be found in the LICENSE file.
 
 #import "MUDatabase.h"
+#import "FMDatabase.h"
 #import "MUFavouriteServer.h"
 #import "MUCredentialStore.h"
 
@@ -12,7 +13,14 @@ static BOOL credentialsPendingMigration;
 static void *MUDatabaseQueueKey = &MUDatabaseQueueKey;
 
 static NSString *MUHostnameKey(NSString *hostname) {
-    return [hostname stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    NSString *trimmed = [hostname stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"] && trimmed.length > 2) {
+        trimmed = [trimmed substringWithRange:NSMakeRange(1, trimmed.length - 2)];
+    }
+    while (trimmed.length > 1 && [trimmed hasSuffix:@"."]) {
+        trimmed = [trimmed substringToIndex:trimmed.length - 1];
+    }
+    return trimmed.lowercaseString;
 }
 
 static dispatch_queue_t MUDatabaseQueue(void) {
@@ -158,6 +166,7 @@ static void MUDatabasePerform(dispatch_block_t block) {
     FMResultSet *namespaceRow=[db executeQuery:@"SELECT value FROM credential_metadata WHERE key='namespace'"];
     if([namespaceRow next])credentialNamespace=[namespaceRow stringForColumnIndex:0];[namespaceRow close];
     [self migrateCredentialsOnQueue];
+    [self normalizeRecentServersOnQueue];
 
     if ([db hadError]) {
         NSLog(@"MUDatabase: Error: %@ (Code: %i)", [db lastErrorMessage], [db lastErrorCode]);
@@ -169,7 +178,7 @@ static void MUDatabasePerform(dispatch_block_t block) {
     return [NSString stringWithFormat:@"%@:favourite:%ld",credentialNamespace,(long)identifier];
 }
 + (NSString *)tokenAccount:(NSString *)hostname port:(NSInteger)port {
-    NSData *endpoint=[NSJSONSerialization dataWithJSONObject:@[hostname.lowercaseString ?: @"",@(port)] options:0 error:nil];
+    NSData *endpoint=[NSJSONSerialization dataWithJSONObject:@[MUHostnameKey(hostname) ?: @"",@(port)] options:0 error:nil];
     return [NSString stringWithFormat:@"%@:tokens:%@",credentialNamespace,[endpoint base64EncodedStringWithOptions:0]];
 }
 + (BOOL)migrateData:(NSData *)data account:(NSString *)account {
@@ -250,18 +259,6 @@ static void MUDatabasePerform(dispatch_block_t block) {
     });
 }
 
-// Save favourites
-+ (void) storeFavourites:(NSArray *)favourites {
-    MUDatabasePerform(^{
-        [self openDatabaseIfNeeded];
-        [db beginTransaction];
-        for (MUFavouriteServer *favServ in favourites) {
-            [self storeFavouriteOnQueue:favServ];
-        }
-        [db commit];
-    });
-}
-
 // Fetch all favourites
 + (NSMutableArray *) fetchAllFavourites {
     __block NSMutableArray *favs = nil;
@@ -289,14 +286,71 @@ static void MUDatabasePerform(dispatch_block_t block) {
 #pragma mark -
 #pragma mark Recent connections
 
++ (void)normalizeRecentServersOnQueue {
+    FMResultSet *rows = [db executeQuery:@"SELECT `id`,`hostname`,`port`,`name`,`username` FROM `recent_servers` ORDER BY `id` DESC"];
+    if (!rows) return;
+    NSMutableArray<NSArray *> *records = [NSMutableArray array];
+    while ([rows next]) {
+        [records addObject:@[
+            @([rows longLongIntForColumnIndex:0]),
+            [rows stringForColumnIndex:1] ?: @"",
+            @([rows intForColumnIndex:2]),
+            [rows stringForColumnIndex:3] ?: @"",
+            [rows stringForColumnIndex:4] ?: @""
+        ]];
+    }
+    [rows close];
+    if (!records.count) return;
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    [db beginTransaction];
+    for (NSArray *row in records) {
+        long long rowID = [row[0] longLongValue];
+        NSString *rawHost = row[1];
+        NSInteger port = [row[2] integerValue];
+        NSString *rawName = row[3];
+        NSString *canonical = MUHostnameKey(rawHost);
+        NSString *dedupeKey = [NSString stringWithFormat:@"%@:%ld", canonical ?: @"", (long)port];
+        if (!canonical.length || port <= 0 || port > UINT16_MAX || [seen containsObject:dedupeKey]) {
+            [db executeUpdate:@"DELETE FROM `recent_servers` WHERE `id`=?", @(rowID)];
+            continue;
+        }
+        [seen addObject:dedupeKey];
+        NSString *trimmedName = [rawName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *storedName = trimmedName.length ? trimmedName : canonical;
+        if ([MUHostnameKey(storedName) isEqualToString:canonical]) {
+            storedName = canonical;
+        }
+        if (![rawHost isEqualToString:canonical] || ![rawName isEqualToString:storedName]) {
+            [db executeUpdate:@"UPDATE `recent_servers` SET `hostname`=?, `name`=? WHERE `id`=?", canonical, storedName, @(rowID)];
+        }
+    }
+    [db commit];
+}
+
 + (void)recordRecentServerWithHostname:(NSString *)hostname port:(NSUInteger)port displayName:(NSString *)displayName username:(NSString *)username {
     NSString *host = MUHostnameKey(hostname);
     if (!host.length || port == 0 || port > UINT16_MAX) return;
+    NSString *trimmedName = [displayName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *storedName = trimmedName.length ? trimmedName : host;
+    if ([MUHostnameKey(storedName) isEqualToString:host] && [storedName hasSuffix:@"."]) {
+        storedName = host;
+    }
     MUDatabasePerform(^{
         [self openDatabaseIfNeeded];
         [db beginTransaction];
-        [db executeUpdate:@"INSERT OR REPLACE INTO `recent_servers` (`hostname`,`port`,`name`,`username`) VALUES (?,?,?,?)",
-            host, @(port), displayName.length ? displayName : hostname, username ?: @""];
+        FMResultSet *rows = [db executeQuery:@"SELECT `id`,`hostname` FROM `recent_servers` WHERE `port`=?", @(port)];
+        NSMutableArray<NSNumber *> *variants = [NSMutableArray array];
+        while ([rows next]) {
+            if ([MUHostnameKey([rows stringForColumnIndex:1]) isEqualToString:host]) {
+                [variants addObject:@([rows longLongIntForColumnIndex:0])];
+            }
+        }
+        [rows close];
+        for (NSNumber *rowID in variants) {
+            [db executeUpdate:@"DELETE FROM `recent_servers` WHERE `id`=?", rowID];
+        }
+        [db executeUpdate:@"INSERT INTO `recent_servers` (`hostname`,`port`,`name`,`username`) VALUES (?,?,?,?)",
+            host, @(port), storedName, username ?: @""];
         [db executeUpdate:@"DELETE FROM `recent_servers` WHERE `id` NOT IN (SELECT `id` FROM `recent_servers` ORDER BY `id` DESC LIMIT 3)"];
         [db commit];
     });
@@ -316,9 +370,23 @@ static void MUDatabasePerform(dispatch_block_t block) {
 }
 
 + (void)deleteRecentServer:(MUFavouriteServer *)server {
+    NSString *host = MUHostnameKey(server.hostName);
+    if (!host.length) return;
     MUDatabasePerform(^{
         [self openDatabaseIfNeeded];
-        [db executeUpdate:@"DELETE FROM `recent_servers` WHERE `hostname`=? AND `port`=?", server.hostName.lowercaseString, @(server.port)];
+        [db beginTransaction];
+        FMResultSet *rows = [db executeQuery:@"SELECT `id`,`hostname` FROM `recent_servers` WHERE `port`=?", @(server.port)];
+        NSMutableArray<NSNumber *> *matches = [NSMutableArray array];
+        while ([rows next]) {
+            if ([MUHostnameKey([rows stringForColumnIndex:1]) isEqualToString:host]) {
+                [matches addObject:@([rows longLongIntForColumnIndex:0])];
+            }
+        }
+        [rows close];
+        for (NSNumber *rowID in matches) {
+            [db executeUpdate:@"DELETE FROM `recent_servers` WHERE `id`=?", rowID];
+        }
+        [db commit];
     });
 }
 
@@ -372,21 +440,41 @@ static void MUDatabasePerform(dispatch_block_t block) {
 #pragma mark Username rememberer
 
 + (void) storeUsername:(NSString *)username forServerWithHostname:(NSString *)hostname port:(NSInteger)port {
+    NSString *host = MUHostnameKey(hostname);
+    if (!host.length || port <= 0 || port > UINT16_MAX) return;
     MUDatabasePerform(^{
         [self openDatabaseIfNeeded];
-        [db executeUpdate:@"REPLACE INTO `usernames` (`hostname`,`port`,`username`) VALUES (?,?,?)",
-            hostname, [NSNumber numberWithInteger:port], username];
+        [db beginTransaction];
+        FMResultSet *rows = [db executeQuery:@"SELECT `id`,`hostname` FROM `usernames` WHERE `port`=?", @(port)];
+        NSMutableArray<NSNumber *> *variants = [NSMutableArray array];
+        while ([rows next]) {
+            if ([MUHostnameKey([rows stringForColumnIndex:1]) isEqualToString:host]) {
+                [variants addObject:@([rows longLongIntForColumnIndex:0])];
+            }
+        }
+        [rows close];
+        for (NSNumber *rowID in variants) {
+            [db executeUpdate:@"DELETE FROM `usernames` WHERE `id`=?", rowID];
+        }
+        [db executeUpdate:@"INSERT INTO `usernames` (`hostname`,`port`,`username`) VALUES (?,?,?)",
+            host, @(port), username ?: @""];
+        [db commit];
     });
 }
 
 + (NSString *) usernameForServerWithHostname:(NSString *)hostname port:(NSInteger)port {
+    NSString *host = MUHostnameKey(hostname);
+    if (!host.length || port <= 0 || port > UINT16_MAX) return nil;
     __block NSString *username = nil;
     MUDatabasePerform(^{
         [self openDatabaseIfNeeded];
-        FMResultSet *result = [db executeQuery:@"SELECT `username` FROM `usernames` WHERE `hostname` = ? AND `port` = ?",
-                               hostname, [NSNumber numberWithInteger:port]];
-        if ([result next]) {
-            username = [result stringForColumnIndex:0];
+        FMResultSet *result = [db executeQuery:@"SELECT `hostname`,`username` FROM `usernames` WHERE `port`=? ORDER BY `id` DESC",
+                               @(port)];
+        while ([result next]) {
+            if ([MUHostnameKey([result stringForColumnIndex:0]) isEqualToString:host]) {
+                username = [result stringForColumnIndex:1];
+                break;
+            }
         }
         [result close];
     });
@@ -397,24 +485,26 @@ static void MUDatabasePerform(dispatch_block_t block) {
 #pragma mark Access tokens
 
 + (void)storeAccessTokens:(NSArray *)tokens forServerWithHostname:(NSString *)hostname port:(NSInteger)port {
-    if(!hostname.length || port<=0 || port>UINT16_MAX)return;
+    NSString *host=MUHostnameKey(hostname);
+    if(!host.length || port<=0 || port>UINT16_MAX)return;
     for(id token in tokens)if(![token isKindOfClass:NSString.class])return;
     NSData *data=tokens.count ? [NSJSONSerialization dataWithJSONObject:tokens options:0 error:nil] : nil;
     MUDatabasePerform(^{
         [self openDatabaseIfNeeded];
-        OSStatus status=credentialNamespace.length ? [MUCredentialStore setData:data forAccount:[self tokenAccount:hostname port:port]] : errSecNotAvailable;
-        if(status==errSecSuccess)[db executeUpdate:@"DELETE FROM tokens WHERE lower(hostname)=lower(?) AND port=?",hostname,@(port)];
+        OSStatus status=credentialNamespace.length ? [MUCredentialStore setData:data forAccount:[self tokenAccount:host port:port]] : errSecNotAvailable;
+        if(status==errSecSuccess)[db executeUpdate:@"DELETE FROM tokens WHERE lower(hostname)=lower(?) AND port=?",host,@(port)];
         else [MUCredentialStore reportFailure:status];
     });
 }
 + (NSArray *)accessTokensForServerWithHostname:(NSString *)hostname port:(NSInteger)port {
-    if(!hostname.length)return nil;
+    NSString *host=MUHostnameKey(hostname);
+    if(!host.length || port<=0 || port>UINT16_MAX)return nil;
     __block NSArray *tokens=nil;
     MUDatabasePerform(^{
         [self openDatabaseIfNeeded];if(credentialsPendingMigration)[self migrateCredentialsOnQueue];
-        OSStatus status;NSData *data=[MUCredentialStore dataForAccount:[self tokenAccount:hostname port:port] status:&status];
+        OSStatus status;NSData *data=[MUCredentialStore dataForAccount:[self tokenAccount:host port:port] status:&status];
         if(status!=errSecSuccess){
-            FMResultSet *row=[db executeQuery:@"SELECT tokens FROM tokens WHERE lower(hostname)=lower(?) AND port=? ORDER BY id DESC LIMIT 1",hostname,@(port)];
+            FMResultSet *row=[db executeQuery:@"SELECT tokens FROM tokens WHERE lower(hostname)=lower(?) AND port=? ORDER BY id DESC LIMIT 1",host,@(port)];
             if([row next])data=[row dataForColumnIndex:0];[row close];
         }
         id decoded=data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;

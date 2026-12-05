@@ -6,6 +6,9 @@
 #include "MumbleTCP.pb.h"
 #include <google/protobuf/message.h>
 
+typedef struct evp_pkey_st EVP_PKEY;
+EVP_PKEY *MLCreatePrivateKeyFromData(NSData *data);
+
 inline NSString *MLString(const std::string &value) {
     return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding] ?: @"";
 }
@@ -36,6 +39,7 @@ inline mumble::BufViewConst MLBytes(NSData *data) {
 - (void)setUserLocalMuted:(BOOL)muted session:(NSUInteger)session connection:(MLConnection *)connection;
 - (void)setLocalMuted:(BOOL)muted deafened:(BOOL)deafened;
 - (void)setBandwidthLimit:(uint32_t)bandwidth;
+- (void)setNetworkPacketLossPercent:(int)percent;
 @end
 @interface MLUser ()
 @property(nonatomic,weak) MLServerModel *audioModel;

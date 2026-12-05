@@ -5,7 +5,7 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 app_path="${1:?Usage: bash Scripts/test-ui-interface.sh /path/to/Simulator/Mumble.app}"
 validation_root="$(mktemp -d "${TMPDIR:-/tmp}/mumble-ui-tests.XXXXXX")"
 mkdir -p "$validation_root"
-xcrun --sdk iphonesimulator clang -fmodules -fmodules-cache-path=/tmp/mumble-preview-clang-modules -arch arm64 -mios-simulator-version-min=27.0 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework UIKit -framework Foundation -framework PhotosUI -framework UniformTypeIdentifiers -I "$repo_root/Source/Classes" -I "$repo_root/Source/LibMumble" "$repo_root/Tests/UIInterface/MUInterfaceAuditValidation.m" "$repo_root/Tests/MessageStore/MUMessageStoreChecks.m" "$repo_root/Tests/Credentials/MUCredentialStoreChecks.m" "$repo_root/Tests/ConnectionLifecycle/MUConnectionLifecycleChecks.m" -o "$validation_root/MUNativeUIValidation.dylib"
+xcrun --sdk iphonesimulator clang -fmodules -fmodules-cache-path=/tmp/mumble-preview-clang-modules -arch arm64 -mios-simulator-version-min=27.0 -fobjc-arc -dynamiclib -undefined dynamic_lookup -framework UIKit -framework Foundation -framework PhotosUI -framework UniformTypeIdentifiers -framework AVKit -I "$repo_root/Source/Classes" -I "$repo_root/Source/LibMumble" "$repo_root/Tests/UIInterface/MUInterfaceAuditValidation.m" "$repo_root/Tests/MessageStore/MUMessageStoreChecks.m" "$repo_root/Tests/Credentials/MUCredentialStoreChecks.m" "$repo_root/Tests/ConnectionLifecycle/MUConnectionLifecycleChecks.m" -o "$validation_root/MUNativeUIValidation.dylib"
 python3 - "$app_path" "$validation_root/Mumble.app" <<'PY'
 from pathlib import Path
 import shutil,plistlib,sys
@@ -18,7 +18,13 @@ if destination.exists(): shutil.rmtree(destination)
 shutil.copytree(source,destination)
 p=destination/'Info.plist'
 info=plistlib.loads(p.read_bytes());info['CFBundleIdentifier']='com.rubycore.mumble.audio-lifecycle-tests';info['CFBundleDisplayName']='Mumble Audio Tests';info.pop('CFBundleURLTypes',None);p.write_bytes(plistlib.dumps(info))
+appex_plist=destination/'PlugIns'/'MumbleWidgets.appex'/'Info.plist'
+if appex_plist.exists():
+    appex_info=plistlib.loads(appex_plist.read_bytes());appex_info['CFBundleIdentifier']='com.rubycore.mumble.audio-lifecycle-tests.widgets';appex_plist.write_bytes(plistlib.dumps(appex_info))
 PY
+if [[ -d "$validation_root/Mumble.app/PlugIns/MumbleWidgets.appex" ]]; then
+    codesign --force --sign - "$validation_root/Mumble.app/PlugIns/MumbleWidgets.appex" >/dev/null 2>&1 || true
+fi
 # Certificate tests require a Simulator build with signing enabled, so Xcode
 # embeds simulated Keychain entitlements. Use the isolated bundle identifier
 # com.rubycore.mumble.audio-lifecycle-tests when building that test host.

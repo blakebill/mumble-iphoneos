@@ -52,6 +52,7 @@
 		28BF81D2139AFFD50078B722 /* MUCertificateDiskImportViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 28BF81D1139AFFD50078B722 /* MUCertificateDiskImportViewController.m */; };
 		28C6EF0A11BBF38100E426C8 /* MUCountryServerListController.m in Sources */ = {isa = PBXBuildFile; fileRef = 28C6EF0911BBF38100E426C8 /* MUCountryServerListController.m */; };
 		28DC1C8313DE596B0037CDC2 /* Legal.html in Resources */ = {isa = PBXBuildFile; fileRef = 28DC1C3A13DE596B0037CDC2 /* Legal.html */; };
+		A17E5D010000000100A17E01 /* TextSpeckle.png in Resources */ = {isa = PBXBuildFile; fileRef = A17E5D020000000100A17E01 /* TextSpeckle.png */; };
 		28EF155D14D8738C008A35A4 /* MUMessagesDatabase.m in Sources */ = {isa = PBXBuildFile; fileRef = 28EF155C14D8738C008A35A4 /* MUMessagesDatabase.m */; };
 		28F019911364585C00E402F6 /* MUServerCell.m in Sources */ = {isa = PBXBuildFile; fileRef = 28F019901364585B00E402F6 /* MUServerCell.m */; };
 		28F04B2214898A7100C90909 /* MUAdvancedAudioPreferencesViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 28F04B2114898A7100C90909 /* MUAdvancedAudioPreferencesViewController.m */; };
@@ -76,6 +77,16 @@
 		A1B2C3D400000000000000C9 /* Dependencies/Generated/libmumble.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000C8 /* Dependencies/Generated/libmumble.xcframework */; };
 		A1C0F0000000000000000001 /* Resources/AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1C0F0000000000000000002 /* Resources/AppIcon.icon */; };
 		A51D8C993C49B1AAABC5F2AC /* MUCredentialStore.m in Sources */ = {isa = PBXBuildFile; fileRef = 88231565FB357F7CC4EE5B28 /* MUCredentialStore.m */; };
+		B1C2D3E40000000000000101 /* MUCallActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000001 /* MUCallActivityController.swift */; };
+		B1C2D3E40000000000000102 /* MUCallActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */; };
+		B1C2D3E40000000000000103 /* MUCallControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000003 /* MUCallControlIntents.swift */; };
+		B1C2D3E40000000000000104 /* MUCallActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */; };
+		B1C2D3E40000000000000105 /* MUCallControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000003 /* MUCallControlIntents.swift */; };
+		B1C2D3E40000000000000106 /* MUCallLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000004 /* MUCallLiveActivityWidget.swift */; };
+		B1C2D3E40000000000000107 /* MUCallControlWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000005 /* MUCallControlWidgets.swift */; };
+		B1C2D3E40000000000000108 /* MumbleWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000006 /* MumbleWidgetsBundle.swift */; };
+		B1C2D3E40000000000000109 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 280256361510D70D00178B08 /* Localizable.strings */; };
+		B1C2D3E40000000000000110 /* MumbleWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000010 /* MumbleWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -142,7 +153,28 @@
 			remoteGlobalIDString = 6290CBB4188FE836009790F8;
 			remoteInfo = "FMDB-IOS";
 		};
+		B1C2D3E40000000000000201 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 29B97313FDCFA39411CA2CEA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B1C2D3E40000000000000300;
+			remoteInfo = MumbleWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B1C2D3E40000000000000210 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B1C2D3E40000000000000110 /* MumbleWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		00F3E7F83255D85038ECBFA3 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = Resources/es.lproj/Localizable.strings; sourceTree = SOURCE_ROOT; };
@@ -239,6 +271,7 @@
 		28BF81D1139AFFD50078B722 /* MUCertificateDiskImportViewController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUCertificateDiskImportViewController.m; sourceTree = "<group>"; };
 		28C6EF0911BBF38100E426C8 /* MUCountryServerListController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUCountryServerListController.m; sourceTree = "<group>"; };
 		28DC1C3A13DE596B0037CDC2 /* Legal.html */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.html; name = Legal.html; path = Resources/Legal.html; sourceTree = "<group>"; };
+		A17E5D020000000100A17E01 /* TextSpeckle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = TextSpeckle.png; path = Resources/TextSpeckle.png; sourceTree = "<group>"; };
 		28DC1C4913DE596B0037CDC2 /* README */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = README; path = Resources/README; sourceTree = "<group>"; };
 		28EF155B14D8738C008A35A4 /* MUMessagesDatabase.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MUMessagesDatabase.h; sourceTree = "<group>"; };
 		28EF155C14D8738C008A35A4 /* MUMessagesDatabase.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUMessagesDatabase.m; sourceTree = "<group>"; };
@@ -292,6 +325,14 @@
 		A1B2C3D40000000000000008 /* MLServerPinger.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLServerPinger.mm; sourceTree = "<group>"; };
 		A1B2C3D400000000000000C8 /* Dependencies/Generated/libmumble.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Dependencies/Generated/libmumble.xcframework; sourceTree = SOURCE_ROOT; };
 		A1C0F0000000000000000002 /* Resources/AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Resources/AppIcon.icon; sourceTree = SOURCE_ROOT; };
+		B1C2D3E40000000000000001 /* MUCallActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallActivityController.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallActivityAttributes.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000003 /* MUCallControlIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallControlIntents.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000004 /* MUCallLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallLiveActivityWidget.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000005 /* MUCallControlWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallControlWidgets.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000006 /* MumbleWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MumbleWidgetsBundle.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B1C2D3E40000000000000010 /* MumbleWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MumbleWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2DA261E901C18BC6DC8E914 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
 		BB371D2E835F83E2CB063B64 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
 		C0DE20261013000000000001 /* MUInterface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MUInterface.h; sourceTree = "<group>"; };
@@ -313,6 +354,13 @@
 				23760E49BC4540BBA4834FE0 /* Network.framework in Frameworks */,
 				0EF3A4672DC2573900028454 /* AudioToolbox.framework in Frameworks */,
 				0EEEF3B42DF1E5450042C0A8 /* libFMDB-IOS.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B1C2D3E40000000000000302 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -374,6 +422,7 @@
 				28F08364147F369200DC126F /* MUAudioBarViewCell.m */,
 				2822AC0414878AC500E9DB17 /* MUConnectionController.h */,
 				2822AC0514878AC500E9DB17 /* MUConnectionController.m */,
+				B1C2D3E40000000000000001 /* MUCallActivityController.swift */,
 				2879523514BF519A00567430 /* MUMessagesViewController.h */,
 				2879523614BF519A00567430 /* MUMessagesViewController.m */,
 				2879527F14C2504B00567430 /* MUMessageBubbleTableViewCell.h */,
@@ -422,6 +471,7 @@
 			isa = PBXGroup;
 			children = (
 				1D6058910D05DD3D006BFB54 /* Mumble.app */,
+				B1C2D3E40000000000000010 /* MumbleWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -506,6 +556,7 @@
 				69E1F121FF30BD1D7DD51485 /* InfoPlist.strings */,
 				28F0835E147F102F00DC126F /* publist.xml */,
 				28DC1C3A13DE596B0037CDC2 /* Legal.html */,
+				A17E5D020000000100A17E01 /* TextSpeckle.png */,
 				28DC1C4913DE596B0037CDC2 /* README */,
 			);
 			name = Resources;
@@ -517,6 +568,7 @@
 				A1B2C3D400000000000000CA /* Source/LibMumble */,
 				2861C28C116BE90B002B8514 /* Dependencies */,
 				080E96DDFE201D6D7F000001 /* Classes */,
+				B1C2D3E40000000000000220 /* Widgets */,
 				29B97315FDCFA39411CA2CEA /* Other Sources */,
 				28DC1C1213DE59120037CDC2 /* Resources */,
 				29B97323FDCFA39411CA2CEA /* Frameworks */,
@@ -564,6 +616,20 @@
 			path = Source/LibMumble;
 			sourceTree = SOURCE_ROOT;
 		};
+		B1C2D3E40000000000000220 /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */,
+				B1C2D3E40000000000000003 /* MUCallControlIntents.swift */,
+				B1C2D3E40000000000000004 /* MUCallLiveActivityWidget.swift */,
+				B1C2D3E40000000000000005 /* MUCallControlWidgets.swift */,
+				B1C2D3E40000000000000006 /* MumbleWidgetsBundle.swift */,
+				B1C2D3E40000000000000007 /* Info.plist */,
+			);
+			name = Widgets;
+			path = Source/Widgets;
+			sourceTree = SOURCE_ROOT;
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -574,16 +640,35 @@
 				1D60588D0D05DD3D006BFB54 /* Resources */,
 				1D60588E0D05DD3D006BFB54 /* Sources */,
 				1D60588F0D05DD3D006BFB54 /* Frameworks */,
+				B1C2D3E40000000000000210 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				0EEEF37B2DF1E05C0042C0A8 /* PBXTargetDependency */,
+				B1C2D3E40000000000000202 /* PBXTargetDependency */,
 			);
 			name = Mumble;
 			productName = Mumble;
 			productReference = 1D6058910D05DD3D006BFB54 /* Mumble.app */;
 			productType = "com.apple.product-type.application";
+		};
+		B1C2D3E40000000000000300 /* MumbleWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B1C2D3E40000000000000310 /* Build configuration list for PBXNativeTarget "MumbleWidgets" */;
+			buildPhases = (
+				B1C2D3E40000000000000301 /* Sources */,
+				B1C2D3E40000000000000302 /* Frameworks */,
+				B1C2D3E40000000000000303 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MumbleWidgets;
+			productName = MumbleWidgets;
+			productReference = B1C2D3E40000000000000010 /* MumbleWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -625,6 +710,7 @@
 			projectRoot = "";
 			targets = (
 				1D6058900D05DD3D006BFB54 /* Mumble */,
+				B1C2D3E40000000000000300 /* MumbleWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -696,9 +782,18 @@
 				A1C0F0000000000000000001 /* Resources/AppIcon.icon in Resources */,
 				A18E5C040000000100A18E01 /* Source/PrivacyInfo.xcprivacy in Resources */,
 				28DC1C8313DE596B0037CDC2 /* Legal.html in Resources */,
+				A17E5D010000000100A17E01 /* TextSpeckle.png in Resources */,
 				28F0835F147F102F00DC126F /* publist.xml in Resources */,
 				280256381510D70D00178B08 /* Localizable.strings in Resources */,
 				6C9E5E1C48EA8D4BDF94303A /* InfoPlist.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B1C2D3E40000000000000303 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1C2D3E40000000000000109 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -767,6 +862,21 @@
 				2836767D1525053A0015958E /* MUCertificateChainBuilder.m in Sources */,
 				286A3CA0158BB17E00C817D1 /* MUAudioSidetonePreferencesViewController.m in Sources */,
 				285D6B7116BEEFA700F239EB /* MUTextMessageProcessor.m in Sources */,
+				B1C2D3E40000000000000101 /* MUCallActivityController.swift in Sources */,
+				B1C2D3E40000000000000102 /* MUCallActivityAttributes.swift in Sources */,
+				B1C2D3E40000000000000103 /* MUCallControlIntents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B1C2D3E40000000000000301 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1C2D3E40000000000000104 /* MUCallActivityAttributes.swift in Sources */,
+				B1C2D3E40000000000000105 /* MUCallControlIntents.swift in Sources */,
+				B1C2D3E40000000000000106 /* MUCallLiveActivityWidget.swift in Sources */,
+				B1C2D3E40000000000000107 /* MUCallControlWidgets.swift in Sources */,
+				B1C2D3E40000000000000108 /* MumbleWidgetsBundle.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -777,6 +887,11 @@
 			isa = PBXTargetDependency;
 			name = "FMDB-IOS";
 			targetProxy = 0EEEF37A2DF1E05C0042C0A8 /* PBXContainerItemProxy */;
+		};
+		B1C2D3E40000000000000202 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B1C2D3E40000000000000300 /* MumbleWidgets */;
+			targetProxy = B1C2D3E40000000000000201 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -825,26 +940,90 @@
 		1D6058940D05DD3E006BFB54 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = 49BL57727Q;
-				INFOPLIST_KEY_CFBundleDisplayName = "Mumble (new)";
+				INFOPLIST_KEY_CFBundleDisplayName = Mumble;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
 				PRODUCT_BUNDLE_IDENTIFIER = com.rubycore.mumble;
 				PROVISIONING_PROFILE = "";
-				TARGETED_DEVICE_FAMILY = 1;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "Mumble-Swift.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
 		1D6058950D05DD3E006BFB54 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = 49BL57727Q;
-				INFOPLIST_KEY_CFBundleDisplayName = "Mumble (new)";
+				INFOPLIST_KEY_CFBundleDisplayName = Mumble;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
 				PRODUCT_BUNDLE_IDENTIFIER = com.rubycore.mumble;
 				PROVISIONING_PROFILE = "";
-				TARGETED_DEVICE_FAMILY = 1;
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "Mumble-Swift.h";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B1C2D3E40000000000000311 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 49BL57727Q;
+				GCC_PRECOMPILE_PREFIX_HEADER = NO;
+				GCC_PREFIX_HEADER = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Source/Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = "";
+				PRODUCT_BUNDLE_IDENTIFIER = com.rubycore.mumble.widgets;
+				PRODUCT_NAME = MumbleWidgets;
+				PROVISIONING_PROFILE = "";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B1C2D3E40000000000000312 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 49BL57727Q;
+				GCC_PRECOMPILE_PREFIX_HEADER = NO;
+				GCC_PREFIX_HEADER = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Source/Widgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = "";
+				PRODUCT_BUNDLE_IDENTIFIER = com.rubycore.mumble.widgets;
+				PRODUCT_NAME = MumbleWidgets;
+				PROVISIONING_PROFILE = "";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -881,6 +1060,15 @@
 			buildConfigurations = (
 				1D6058940D05DD3E006BFB54 /* Debug */,
 				1D6058950D05DD3E006BFB54 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B1C2D3E40000000000000310 /* Build configuration list for PBXNativeTarget "MumbleWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B1C2D3E40000000000000311 /* Debug */,
+				B1C2D3E40000000000000312 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

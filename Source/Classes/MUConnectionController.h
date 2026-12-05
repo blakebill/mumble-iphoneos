@@ -18,7 +18,9 @@ typedef NS_ENUM(NSUInteger,MUConnectionState) {
 @property(nonatomic,readonly) BOOL hasActiveSession, hasPendingConnection;
 + (MUConnectionController *) sharedController;
 - (void) connectToHostname:(NSString *)hostName port:(NSUInteger)port withUsername:(NSString *)userName andPassword:(NSString *)password withParentViewController:(UIViewController *)parentViewController;
+- (void)connectToHostname:(NSString *)hostName port:(NSUInteger)port withUsername:(NSString *)userName andPassword:(NSString *)password displayName:(NSString *)displayName channelPath:(NSArray<NSString *> *)channelPath withParentViewController:(UIViewController *)parentViewController;
 - (void)connectToFavouriteServer:(MUFavouriteServer *)server withParentViewController:(UIViewController *)parentViewController;
+- (void)setForceTCP:(BOOL)forceTCP;
 - (BOOL) isConnected;
 - (void) disconnectFromServer;
 @end

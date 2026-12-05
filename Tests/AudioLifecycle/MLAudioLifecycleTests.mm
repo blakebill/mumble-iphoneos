@@ -22,12 +22,20 @@
 - (void)engineStartupFailed:(NSError *)error;
 - (void)routeChanged:(NSNotification *)notification;
 - (void)receiveOpus:(NSData *)data session:(NSUInteger)session sequence:(uint64_t)sequence terminator:(BOOL)terminator;
+- (void)playOpusFrame:(NSData *)data session:(NSUInteger)session sequence:(uint64_t)sequence terminator:(BOOL)terminator;
 - (BOOL)configureVoiceProcessingForInput:(AVAudioInputNode *)input settings:(MLAudioSettings)settings error:(NSError **)error;
 - (void)prepareEncoderWithSettings:(MLAudioSettings)settings;
 - (void)startCaptureMonitor;
 - (void)checkCaptureHealth;
 - (void)sessionBecameInactive:(NSNotification *)notification;
 - (void)sessionMayResume:(NSNotification *)notification;
+- (AVAudioPCMBuffer *)sidetoneBufferWithCapacity:(AVAudioFrameCount)capacity;
+- (void)recycleSidetoneBuffer:(AVAudioPCMBuffer *)buffer;
+- (void)systemInputMuteChanged:(NSNotification *)notification;
+- (void)updateCaptureMonitorCadence;
+- (NSDictionary *)copyAudioEncoderDebugInfo;
+- (void)setBandwidthLimit:(uint32_t)bandwidth;
+- (void)setNetworkPacketLossPercent:(int)percent;
 @end
 
 @interface MLServerModel (SpeakingTests)
@@ -71,6 +79,20 @@ static BOOL Flag(MLAudio *audio,NSString *key){
     return [[audio valueForKey:key]boolValue];
 }
 
+@interface MLTestPort : NSObject
+@property(nonatomic,copy) AVAudioSessionPort portType;
+@property(nonatomic,copy) NSArray *dataSources;
+@property(nonatomic,strong) id preferredDataSource;
+@end
+@implementation MLTestPort
+- (BOOL)setPreferredDataSource:(id)source error:(NSError **)error { self.preferredDataSource=source; return YES; }
+@end
+@interface MLTestRoute : NSObject
+@property(nonatomic,copy) NSArray<MLTestPort *> *inputs;
+@property(nonatomic,copy) NSArray<MLTestPort *> *outputs;
+@end
+@implementation MLTestRoute @end
+
 @interface MLTestSession : NSObject
 @property(atomic,copy) void (^activation)(BOOL,NSError *);
 @property(atomic,copy) void (^deactivation)(BOOL,NSError *);
@@ -79,8 +101,22 @@ static BOOL Flag(MLAudio *audio,NSString *key){
 @property(atomic,copy) NSString *category, *mode;
 @property(atomic) AVAudioSessionCategoryOptions options;
 @property(atomic) BOOL avoidsAlertInterruptions;
+@property(atomic) NSTimeInterval preferredIOBufferDuration;
+@property(atomic) BOOL echoCancelledInputAvailable, prefersEchoCancelledInput, echoCancelledInputEnabled;
+@property(atomic,strong) MLTestRoute *currentRoute;
+@property(atomic,copy) NSArray<MLTestPort *> *availableInputs;
+@property(atomic,strong) MLTestPort *preferredInput;
 @end
 @implementation MLTestSession
+- (BOOL)setPreferredInput:(id)inPort error:(NSError **)error { self.preferredInput=inPort; return YES; }
+- (BOOL)setPreferredInputNumberOfChannels:(NSInteger)count error:(NSError **)error { return YES; }
+- (BOOL)isEchoCancelledInputAvailable { return _echoCancelledInputAvailable; }
+- (BOOL)isEchoCancelledInputEnabled { return _echoCancelledInputEnabled; }
+- (BOOL)setPrefersEchoCancelledInput:(BOOL)value error:(NSError **)error {
+    self.prefersEchoCancelledInput=value;
+    self.echoCancelledInputEnabled=value && self.echoCancelledInputAvailable;
+    return YES;
+}
 - (AVAudioSessionCategoryOptions)categoryOptions { return _options; }
 - (BOOL)setCategory:(NSString *)category mode:(NSString *)mode options:(AVAudioSessionCategoryOptions)options error:(NSError **)error {
     Check(!NSThread.isMainThread,@"Session configuration blocked the main thread");
@@ -92,7 +128,7 @@ static BOOL Flag(MLAudio *audio,NSString *key){
     self.avoidsAlertInterruptions=value;return YES;
 }
 - (BOOL)setPreferredSampleRate:(double)rate error:(NSError **)error { Check(!NSThread.isMainThread,@"Sample rate configured on main thread"); return YES; }
-- (BOOL)setPreferredIOBufferDuration:(NSTimeInterval)duration error:(NSError **)error { Check(!NSThread.isMainThread,@"Buffer configured on main thread"); return YES; }
+- (BOOL)setPreferredIOBufferDuration:(NSTimeInterval)duration error:(NSError **)error { Check(!NSThread.isMainThread,@"Buffer configured on main thread"); self.preferredIOBufferDuration=duration; return YES; }
 - (void)activateWithOptions:(AVAudioSessionActivationOptions)options completionHandler:(void (^)(BOOL,NSError *))handler {
     Check(!legacy,@"The compatibility build must use its background fallback");
     self.activationCount++; self.activation=handler;
@@ -133,6 +169,8 @@ static BOOL Flag(MLAudio *audio,NSString *key){
 @end
 @interface MLTestInputNode : NSObject
 @property(nonatomic) NSUInteger removedTaps;
+@property(nonatomic,getter=isVoiceProcessingEnabled) BOOL voiceProcessingEnabled;
+@property(nonatomic,getter=isVoiceProcessingInputMuted) BOOL voiceProcessingInputMuted;
 @end
 @implementation MLTestInputNode
 - (void)removeTapOnBus:(AVAudioNodeBus)bus { self.removedTaps++; }
@@ -204,11 +242,52 @@ static BOOL CaptureNeeded(MLAudio *audio) {
 @end
 @interface MLTestCaptureConnection : NSObject
 @property(nonatomic,strong) NSMutableArray<NSData *> *frames;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *sequences;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *terminators;
 @end
 @implementation MLTestCaptureConnection
-- (instancetype)init { if ((self=[super init])) _frames=[NSMutableArray array]; return self; }
+- (instancetype)init { if ((self=[super init])) { _frames=[NSMutableArray array]; _sequences=[NSMutableArray array]; _terminators=[NSMutableArray array]; } return self; }
 - (MLServerModel *)model { return nil; }
-- (void)sendOpus:(NSData *)data sequence:(uint64_t)sequence terminator:(BOOL)terminator { if (!terminator) [self.frames addObject:[data copy]]; }
+- (void)sendOpus:(NSData *)data sequence:(uint64_t)sequence terminator:(BOOL)terminator {
+    [self.terminators addObject:@(terminator)];
+    if (!terminator) {
+        [self.frames addObject:[data copy]];
+        [self.sequences addObject:@(sequence)];
+    }
+}
+@end
+@interface MLTestPlaybackPlayer : NSObject
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *callbackTypes;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *frameLengths;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *firstSamples;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *lastSamples;
+@property(nonatomic) NSUInteger stopCount;
+@property(nonatomic) NSUInteger playCount;
+@end
+@implementation MLTestPlaybackPlayer
+- (instancetype)init {
+    if ((self=[super init])) {
+        _callbackTypes=[NSMutableArray array];
+        _frameLengths=[NSMutableArray array];
+        _firstSamples=[NSMutableArray array];
+        _lastSamples=[NSMutableArray array];
+    }
+    return self;
+}
+- (void)play { _playCount++; }
+- (void)stop { _stopCount++; }
+- (void)scheduleBuffer:(AVAudioPCMBuffer *)buffer completionCallbackType:(AVAudioPlayerNodeCompletionCallbackType)callbackType completionHandler:(AVAudioPlayerNodeCompletionHandler)completionHandler {
+    (void)completionHandler;
+    [_callbackTypes addObject:@((NSInteger)callbackType)];
+    [_frameLengths addObject:@(buffer.frameLength)];
+    if (buffer.frameLength && buffer.floatChannelData && buffer.floatChannelData[0]) {
+        [_firstSamples addObject:@(buffer.floatChannelData[0][0])];
+        [_lastSamples addObject:@(buffer.floatChannelData[0][buffer.frameLength - 1])];
+    } else {
+        [_firstSamples addObject:@0.0f];
+        [_lastSamples addObject:@0.0f];
+    }
+}
 @end
 static void VoiceQualityTests(void) {
     MLAudio *audio=[NSClassFromString(@"MLAudio") new];
@@ -218,7 +297,7 @@ static void VoiceQualityTests(void) {
     Check(settings.enableEchoCancellation && settings.micBoost==1,@"Native AGC still has extra software boost or a separate echo toggle");
     MLTestVoiceInput *input=[MLTestVoiceInput new]; input.voiceProcessingBypassed=YES;
     NSError *error=nil;
-    Check([audio configureVoiceProcessingForInput:(AVAudioInputNode *)input settings:settings error:&error] && input.enabled && !input.voiceProcessingBypassed && input.voiceProcessingAGCEnabled,@"Native voice processing and AGC are not enabled together");
+    Check([audio configureVoiceProcessingForInput:(AVAudioInputNode *)input settings:settings error:&error] && input.enabled && !input.voiceProcessingBypassed && input.voiceProcessingAGCEnabled,@"Native voice processing did not keep FaceTime-style AGC enabled");
     Check(input.voiceProcessingOtherAudioDuckingConfiguration.enableAdvancedDucking && input.voiceProcessingOtherAudioDuckingConfiguration.duckingLevel==AVAudioVoiceProcessingOtherAudioDuckingLevelMid,@"Voice chat does not reduce competing media when participants speak");
     input=[MLTestVoiceInput new]; input.failEnable=YES;
     Check(![audio configureVoiceProcessingForInput:(AVAudioInputNode *)input settings:settings error:&error] && error && !input.voiceProcessingAGCEnabled,@"Native voice processor failure silently fell back to unprocessed capture");
@@ -336,6 +415,41 @@ static void CaptureTests(void) {
     [audio stop];Wait(^BOOL{return ![audio isChangingEngine];});
     Check([audio valueForKey:@"_convertedInput"]==nil,@"Stopped audio retained conversion buffers");
     Record(@"44.1kHz stereo conversion reuses buffers and stop releases them");
+
+    // 48kHz multi-channel float non-interleaved bypasses converter and isolates channel 0 (ignoring aux/reference ch1..N)
+    AVAudioFormat *multiCh48k=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:48000 channels:2 interleaved:NO];
+    AVAudioPCMBuffer *multi48Buf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:multiCh48k frameCapacity:960];
+    multi48Buf.frameLength=960;
+    for (UInt32 i=0;i<960;++i) {
+        multi48Buf.floatChannelData[0][i]=0.001f;
+        multi48Buf.floatChannelData[1][i]=0.9f*sinf(2.f*(float)M_PI*3000.f*i/48000.f);
+    }
+    [audio setValue:format forKey:@"_format"];
+    [audio capture:multi48Buf];
+    Check([audio valueForKey:@"_convertedInput"]==nil && audio.peakCleanMic<-55.f,
+          @"48kHz multi-channel capture either invoked converter or mixed auxiliary noise from channel 1 into channel 0");
+
+    // Non-finite hardware/converter samples are sanitized instead of poisoning Opus DSP state
+    MLTestCaptureConnection *nanConn=[MLTestCaptureConnection new];
+    [audio setMainConnectionForAudio:(MLConnection *)nanConn]; [audio copyAudioOutputMixerDebugInfo];
+    [audio prepareEncoderWithSettings:settings];
+    settings.transmitType=MLTransmitTypeContinuous;
+    [audio updateAudioSettings:&settings]; [audio copyAudioOutputMixerDebugInfo];
+    AVAudioPCMBuffer *nanBuf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960];
+    nanBuf.frameLength=960;
+    for (UInt32 i=0;i<960;++i) nanBuf.floatChannelData[0][i]=0.25f*sinf(2.f*(float)M_PI*440.f*i/48000.f);
+    nanBuf.floatChannelData[0][0]=NAN;
+    nanBuf.floatChannelData[0][1]=INFINITY;
+    nanBuf.floatChannelData[0][2]=-INFINITY;
+    [audio capture:nanBuf];
+    Check(isfinite(audio.peakCleanMic) && nanConn.frames.count==1,
+          @"Non-finite input sample corrupted peak metering or stopped Opus packet output");
+    for (UInt32 i=0;i<3;++i) nanBuf.floatChannelData[0][i]=0.25f*sinf(2.f*(float)M_PI*440.f*i/48000.f);
+    [audio capture:nanBuf];
+    Check(isfinite(audio.peakCleanMic) && nanConn.frames.count==2,
+          @"Post-NaN clean buffer failed to encode cleanly");
+    [audio stop]; Wait(^BOOL{return ![audio isChangingEngine];});
+    Record(@"48kHz multi-channel direct channel-0 isolation and NaN/Inf sample sanitization");
 }
 
 static void AdvanceCaptureCounter(MLAudio *audio,const char *key) {
@@ -452,7 +566,7 @@ static void ConnectedInterruptionTests(Class test) {
         MLAudioSettings settings;[audio readAudioSettings:&settings];settings.enablePreprocessor=YES;settings.transmitType=MLTransmitTypeToggle;[audio updateAudioSettings:&settings];
         MLTestCaptureConnection *connection=[MLTestCaptureConnection new];[audio setMainConnectionForAudio:(MLConnection *)connection];[audio copyAudioOutputMixerDebugInfo];
         [audio start];FinishActivation(YES);Wait(^BOOL { return audio.isRunning; });
-        Check([session.category isEqual:AVAudioSessionCategoryPlayAndRecord] && [session.mode isEqual:AVAudioSessionModeVoiceChat] && (session.options&AVAudioSessionCategoryOptionMixWithOthers) && session.avoidsAlertInterruptions,@"Live conversation still uses an exclusive/alert-interruptible audio session");
+        Check([session.category isEqual:AVAudioSessionCategoryPlayAndRecord] && [session.mode isEqual:AVAudioSessionModeVoiceChat] && (session.options&AVAudioSessionCategoryOptionMixWithOthers) && session.avoidsAlertInterruptions,@"Speakerphone voice processing did not use VoiceChat mode with media coexistence and alert protection");
         Record(@"voice chat permits media coexistence and avoids alert-only interruptions");
 
         audio.forceTransmit=YES;Interrupt(audio,AVAudioSessionInterruptionTypeBegan,0);Wait(^BOOL { return Flag(audio,@"_interrupted"); });
@@ -589,6 +703,439 @@ static void CaptureQueueTests(void) {
     [playback recycleBuffer:first];
     Check([playback bufferWithFormat:mono]==first,@"Completed playback buffers are not reused");
     Record(@"playback buffers are reused only after returning to the free pool");
+}
+@interface MLSinkTestEngine : MLCaptureTestEngine
+@property(nonatomic,strong) NSMutableArray *attachedNodes;
+@property(nonatomic) NSUInteger disconnectedNodes, detachedNodes;
+@end
+@implementation MLSinkTestEngine
+- (instancetype)init { if ((self=[super init])) _attachedNodes=[NSMutableArray array]; return self; }
+- (void)attachNode:(id)node { [self.attachedNodes addObject:node]; }
+- (void)connect:(id)source to:(id)dest format:(AVAudioFormat *)format {}
+- (void)disconnectNodeInput:(id)node { self.disconnectedNodes++; }
+- (void)detachNode:(id)node { [self.attachedNodes removeObject:node]; self.detachedNodes++; }
+@end
+static id MakeSinkTestEngine(id self, SEL selector) {
+    MLSinkTestEngine *engine=[MLSinkTestEngine new]; engine.inputNode=[MLCaptureTestInput new];
+    engine.inputNode.format=testInputFormat; engine.mainMixerNode=[MLTestMixer new]; return engine;
+}
+static void StudioQualityTests(Class lifecycleTestClass) {
+    AVAudioFormat *format=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:48000 channels:1 interleaved:NO];
+    AVAudioPCMBuffer *loud=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960]; loud.frameLength=960;
+    for (UInt32 i=0;i<960;++i) loud.floatChannelData[0][i]=0.25f*sinf(2.f*(float)M_PI*880.f*i/48000.f);
+    AVAudioPCMBuffer *quiet=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960]; quiet.frameLength=960;
+    for (UInt32 i=0;i<960;++i) quiet.floatChannelData[0][i]=0.005f*sinf(2.f*(float)M_PI*200.f*i/48000.f);
+
+    // 1. Studio libopus encoder settings, Original Sound Audio mode linkage, bandwidth clamp & dynamic FEC
+    MLAudio *audio=[NSClassFromString(@"MLAudio") new];
+    MLTestCaptureConnection *connection=[MLTestCaptureConnection new];
+    MLAudioSettings settings; [audio readAudioSettings:&settings];
+    settings.quality=96000; settings.audioPerPacket=2; settings.enablePreprocessor=NO; settings.opusForceCELTMode=NO; settings.transmitType=MLTransmitTypeContinuous;
+    [audio updateAudioSettings:&settings];
+    [audio setMainConnectionForAudio:(MLConnection *)connection]; [audio copyAudioOutputMixerDebugInfo];
+    [audio setValue:format forKey:@"_format"]; [audio prepareEncoderWithSettings:settings];
+    NSDictionary *info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"complexity"] intValue]==10 && [info[@"vbr"] intValue]==1 && [info[@"inbandFEC"] intValue]==1 &&
+          [info[@"maxBandwidth"] intValue]==1105 && [info[@"bitrate"] unsignedIntValue]==96000 &&
+          [info[@"application"] intValue]==2049 && [info[@"signal"] intValue]==-1000 &&
+          [info[@"packetLossPerc"] intValue]==0,
+          @"Original Sound 96k/20ms encoder did not enable AUDIO mode, Fullband, 96k bitrate, and 0% idle FEC");
+
+    [audio setBandwidthLimit:72000];
+    [audio capture:loud];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"bitrate"] unsignedIntValue]>=50000 && [info[@"application"] intValue]==2048 && [info[@"signal"] intValue]==3001,
+          @"72k server clamp did not maintain >=50k bitrate and switch cleanly to VOIP/VOICE mode");
+
+    [audio setBandwidthLimit:55800];
+    [audio capture:loud];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"bitrate"] unsignedIntValue]>=36000,@"High quality (96k/20ms) collapsed under 55.8k server bandwidth limit");
+
+    [audio setBandwidthLimit:0];
+    settings.enablePreprocessor=YES;
+    [audio updateAudioSettings:&settings];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"bitrate"] unsignedIntValue]==96000 && [info[@"application"] intValue]==2048 && [info[@"signal"] intValue]==3001,
+          @"Voice Processing mode at 96k did not stay in VOIP/VOICE mode");
+
+    settings.enablePreprocessor=NO;
+    [audio updateAudioSettings:&settings];
+    [audio setNetworkPacketLossPercent:8];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"packetLossPerc"] intValue]==8,@"8% network loss did not propagate to dynamic Opus FEC");
+    [audio setNetworkPacketLossPercent:25];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"packetLossPerc"] intValue]==15,@"25% network loss did not clamp dynamic Opus FEC to 15%");
+    [audio setNetworkPacketLossPercent:1];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"packetLossPerc"] intValue]==2,@"1% network loss did not floor active dynamic Opus FEC to 2%");
+    [audio setNetworkPacketLossPercent:0];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"packetLossPerc"] intValue]==0,@"0% network loss did not return Opus FEC overhead to 0%");
+
+    settings.quality=24000; settings.audioPerPacket=4;
+    [audio updateAudioSettings:&settings];
+    [audio setNetworkPacketLossPercent:6];
+    info=[audio copyAudioEncoderDebugInfo];
+    Check([info[@"bitrate"] unsignedIntValue]==24000 && [info[@"packetLossPerc"] intValue]==6 &&
+          [info[@"application"] intValue]==2048 && [info[@"signal"] intValue]==3001,
+          @"Low preset (24k/40ms) did not support dynamic FEC and VOIP/VOICE mode");
+    [audio setNetworkPacketLossPercent:0];
+    [audio setBandwidthLimit:0];
+    [audio stop]; Wait(^BOOL{return ![audio isChangingEngine];});
+
+    // 2. VAD 40 ms pre-roll preserves word onsets without losing monotonic sequences
+    MLAudio *vadAudio=[NSClassFromString(@"MLAudio") new];
+    MLTestCaptureConnection *vadConn=[MLTestCaptureConnection new];
+    MLAudioSettings vadSettings; [vadAudio readAudioSettings:&vadSettings];
+    vadSettings.transmitType=MLTransmitTypeVAD; vadSettings.vadKind=MLVADKindAmplitude;
+    vadSettings.vadMin=0.40f; vadSettings.vadMax=0.60f; vadSettings.audioPerPacket=2; vadSettings.enablePreprocessor=NO; vadSettings.micBoost=1.0f;
+    [vadAudio updateAudioSettings:&vadSettings];
+    [vadAudio setMainConnectionForAudio:(MLConnection *)vadConn]; [vadAudio copyAudioOutputMixerDebugInfo];
+    [vadAudio setValue:format forKey:@"_format"]; [vadAudio prepareEncoderWithSettings:vadSettings];
+    [vadAudio capture:quiet];
+    [vadAudio capture:quiet];
+    Check(vadConn.frames.count==0,@"Sub-threshold quiet frames triggered premature VAD transmission");
+    [vadAudio capture:loud];
+    Check(vadConn.frames.count==3,@"VAD did not flush the 40ms (2-packet) pre-roll word onset when speech crossed threshold");
+    Check([vadConn.sequences isEqualToArray:@[@0, @2, @4]],@"VAD pre-roll sequence numbers are not strictly monotonic");
+    [vadAudio stop]; Wait(^BOOL{return ![vadAudio isChangingEngine];});
+
+    // 3. Bluetooth A2DP default vs opt-in HFP
+    session=[MLTestSession new];
+    MLAudio *btAudio=[lifecycleTestClass new];
+    MLAudioSettings btSettings; [btAudio readAudioSettings:&btSettings];
+    Check(!btSettings.preferBluetoothHFP,@"Bluetooth HFP should default to NO so A2DP Hi-Fi playback stays active");
+    [btAudio start]; FinishActivation(YES); Wait(^BOOL{return btAudio.isRunning;});
+    Check((session.options & AVAudioSessionCategoryOptionAllowBluetoothA2DP) && !(session.options & AVAudioSessionCategoryOptionAllowBluetoothHFP),
+          @"Default session forced Bluetooth HFP instead of Hi-Fi A2DP");
+    btSettings.preferBluetoothHFP=YES;
+    [btAudio updateAudioSettings:&btSettings];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return btAudio.isRunning;});
+    Check((session.options & AVAudioSessionCategoryOptionAllowBluetoothHFP) && !(session.options & AVAudioSessionCategoryOptionAllowBluetoothA2DP),
+          @"Bluetooth HFP toggle did not switch audio session options");
+    Cleanup(btAudio);
+
+    // 4. Real-time AVAudioSinkNode attachment & teardown + 44.1kHz multi-channel converter configuration & channel-0 isolation
+    Class base=NSClassFromString(@"MLAudio");
+    Class sinkTest=objc_allocateClassPair(base,"MLSinkNodeTestAudio",0);
+    class_addMethod(sinkTest,@selector(makeAudioEngine),(IMP)MakeSinkTestEngine,method_getTypeEncoding(class_getInstanceMethod(base,@selector(makeAudioEngine))));
+    objc_registerClassPair(sinkTest);
+    MLAudio *sinkAudio=[sinkTest new];
+    MLAudioSettings sinkSettings; [sinkAudio readAudioSettings:&sinkSettings];
+    sinkSettings.enablePreprocessor=NO;
+    sinkSettings.transmitType=MLTransmitTypeContinuous;
+    [sinkAudio updateAudioSettings:&sinkSettings];
+    AVAudioFormat *stereo44k=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:44100 channels:2 interleaved:NO];
+    testInputFormat=stereo44k;
+    [sinkAudio setValue:@YES forKey:@"_wantRunning"];
+    [sinkAudio prepareEngineWithSettings:sinkSettings];
+    Wait(^BOOL{return sinkAudio.isRunning;});
+    MLSinkTestEngine *sinkEngine=[sinkAudio valueForKey:@"_engine"];
+    Check(sinkEngine.attachedNodes.count==1 && [sinkEngine.attachedNodes.firstObject isKindOfClass:AVAudioSinkNode.class] && sinkEngine.inputNode.tap==nil,
+          @"Audio engine fell back to installTapOnBus instead of attaching real-time AVAudioSinkNode");
+    AVAudioConverter *sinkConv=[sinkAudio valueForKey:@"_converter"];
+    Check(sinkConv && !sinkConv.downmix && [sinkConv.channelMap isEqualToArray:@[@0]] &&
+          (!sinkConv.sampleRateConverterAlgorithm || [sinkConv.sampleRateConverterAlgorithm isEqualToString:AVSampleRateConverterAlgorithm_Normal]),
+          @"Resampling converter used downmix or non-realtime mastering algorithm");
+    AVAudioPCMBuffer *stereoNoise=[[AVAudioPCMBuffer alloc] initWithPCMFormat:stereo44k frameCapacity:882];
+    stereoNoise.frameLength=882;
+    for (UInt32 i=0;i<882;++i) {
+        stereoNoise.floatChannelData[0][i]=0.0f;
+        stereoNoise.floatChannelData[1][i]=0.8f*sinf(2.f*(float)M_PI*2500.f*i/44100.f);
+    }
+    [sinkAudio setValue:@YES forKey:@"_captureNeeded"];
+    [sinkAudio capture:stereoNoise];
+    Check(sinkAudio.peakCleanMic<-50.f,
+          @"44.1kHz multi-channel converter leaked auxiliary channel 1 noise into channel 0");
+    [sinkAudio stop];
+    Wait(^BOOL{return ![sinkAudio isChangingEngine];});
+    Check(sinkEngine.detachedNodes==1 && [sinkAudio valueForKey:@"_captureSink"]==nil,
+          @"Stopping audio engine did not detach and clear AVAudioSinkNode");
+    testInputFormat=nil;
+    Record(@"studio libopus Fullband/FEC/bitrate clamp, 40ms VAD pre-roll, Bluetooth A2DP default, real-time AVAudioSinkNode, and channel-0 Normal SRC");
+
+    // 5. iOS 18.2+ Hardware Wide-Band Echo Cancellation in Original Sound & VoiceChat VPIO modes
+    session=[MLTestSession new];
+    session.echoCancelledInputAvailable=YES;
+    MLAudio *aecAudio=[lifecycleTestClass new];
+    MLAudioSettings aecSettings; [aecAudio readAudioSettings:&aecSettings];
+    aecSettings.enablePreprocessor=NO; aecSettings.preferReceiverOverSpeaker=NO;
+    [aecAudio updateAudioSettings:&aecSettings];
+    [aecAudio start]; FinishActivation(YES); Wait(^BOOL{return aecAudio.isRunning;});
+    Check(session.prefersEchoCancelledInput && [session.mode isEqual:AVAudioSessionModeDefault] &&
+          !(session.options & AVAudioSessionCategoryOptionMixWithOthers) && [aecAudio isHardwareEchoCancellationActive],
+          @"Original Sound did not enable isolated hardware echo-cancelled input cleanly");
+    aecSettings.enablePreprocessor=YES;
+    [aecAudio updateAudioSettings:&aecSettings];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return aecAudio.isRunning;});
+    Check(!session.prefersEchoCancelledInput && [session.mode isEqual:AVAudioSessionModeVoiceChat] &&
+          (session.options & AVAudioSessionCategoryOptionMixWithOthers) && ![aecAudio isHardwareEchoCancellationActive],
+          @"Speakerphone Voice Processing did not switch to VoiceChat mode and clear hardware AEC state");
+    aecSettings.preferReceiverOverSpeaker=YES;
+    [aecAudio updateAudioSettings:&aecSettings];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return aecAudio.isRunning;});
+    Check([session.mode isEqual:AVAudioSessionModeVoiceChat] && ![aecAudio isHardwareEchoCancellationActive],
+          @"Receiver Voice Processing did not switch to VoiceChat earpiece mode");
+
+    // 6. Sync AVAudioInputNode.voiceProcessingInputMuted with local mute (keeping metering active)
+    MLTestEngine *vpEngine=[aecAudio valueForKey:@"_engine"];
+    vpEngine.inputNode.voiceProcessingEnabled=YES;
+    [aecAudio setLocalMuted:YES deafened:NO];
+    [aecAudio copyAudioOutputMixerDebugInfo];
+    Check(vpEngine.inputNode.isVoiceProcessingInputMuted,
+          @"Local mute did not mute VoiceProcessingIO uplink so AGC stays quiet");
+    [aecAudio beginMetering];
+    [aecAudio copyAudioOutputMixerDebugInfo];
+    Check(!vpEngine.inputNode.isVoiceProcessingInputMuted,
+          @"Active voice calibration metering kept VoiceProcessingIO uplink muted");
+    [aecAudio endMetering];
+    [aecAudio copyAudioOutputMixerDebugInfo];
+    Check(vpEngine.inputNode.isVoiceProcessingInputMuted,
+          @"Ending calibration metering did not restore VoiceProcessingIO uplink mute");
+    [aecAudio setLocalMuted:NO deafened:NO];
+    [aecAudio copyAudioOutputMixerDebugInfo];
+    Check(!vpEngine.inputNode.isVoiceProcessingInputMuted,
+          @"Unmuting did not restore VoiceProcessingIO uplink");
+    Cleanup(aecAudio);
+    Record(@"iOS 18.2+ hardware wideband echo cancellation and VPIO uplink mute synchronization");
+
+    // 7. SNR VAD -55 dBFS absolute floor gate prevents silent room flutter from opening mic
+    MLAudio *snrFloorAudio=[NSClassFromString(@"MLAudio") new];
+    MLTestCaptureConnection *snrConn=[MLTestCaptureConnection new];
+    MLAudioSettings snrSettings; [snrFloorAudio readAudioSettings:&snrSettings];
+    snrSettings.enablePreprocessor=YES; snrSettings.vadKind=MLVADKindSignalToNoise; snrSettings.transmitType=MLTransmitTypeVAD;
+    snrSettings.vadMin=0.20f; snrSettings.vadMax=0.35f; snrSettings.audioPerPacket=2;
+    [snrFloorAudio updateAudioSettings:&snrSettings];
+    [snrFloorAudio setMainConnectionForAudio:(MLConnection *)snrConn]; [snrFloorAudio copyAudioOutputMixerDebugInfo];
+    [snrFloorAudio setValue:format forKey:@"_format"]; [snrFloorAudio prepareEncoderWithSettings:snrSettings];
+    AVAudioPCMBuffer *snrBuf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960];
+    snrBuf.frameLength=960;
+    uint32_t snrRng=123;
+    for (NSUInteger f=0;f<40;++f) {
+        for (UInt32 i=0;i<960;++i) { snrRng=snrRng*1664525u+1013904223u; snrBuf.floatChannelData[0][i]=((int32_t)snrRng/(float)INT32_MAX)*0.0001f; }
+        [snrFloorAudio capture:snrBuf];
+    }
+    for (NSUInteger f=0;f<10;++f) {
+        for (UInt32 i=0;i<960;++i) { snrRng=snrRng*1664525u+1013904223u; snrBuf.floatChannelData[0][i]=((int32_t)snrRng/(float)INT32_MAX)*0.0004f; }
+        [snrFloorAudio capture:snrBuf];
+    }
+    Check(snrFloorAudio.speechProbablity==0.f && snrConn.frames.count==0,
+          @"Quiet room noise below -55 dBFS triggered SNR VAD transmission");
+    for (NSUInteger f=0;f<10;++f) {
+        for (UInt32 i=0;i<960;++i) snrBuf.floatChannelData[0][i]=0.2f*sinf(2.f*(float)M_PI*200.f*i/48000.f)+0.1f*sinf(2.f*(float)M_PI*600.f*i/48000.f);
+        [snrFloorAudio capture:snrBuf];
+    }
+    Check(snrFloorAudio.speechProbablity>0.5f && snrConn.frames.count>0,
+          @"Normal speech above -55 dBFS failed to open SNR VAD");
+    [snrFloorAudio stop]; Wait(^BOOL{return ![snrFloorAudio isChangingEngine];});
+    Record(@"SNR VAD -55 dBFS floor gate ignores silent noise flutter while opening for speech");
+
+    // 8. Bluetooth headphones preserve Hi-Fi A2DP output + iPhone mic unless HFP is opted in, with hot-plug switching
+    session=[MLTestSession new];
+    MLTestPort *builtInMic=[MLTestPort new]; builtInMic.portType=AVAudioSessionPortBuiltInMic;
+    MLTestPort *btA2DPOut=[MLTestPort new]; btA2DPOut.portType=AVAudioSessionPortBluetoothA2DP;
+    MLTestPort *btHFPOut=[MLTestPort new]; btHFPOut.portType=AVAudioSessionPortBluetoothHFP;
+    MLTestPort *speakerOut=[MLTestPort new]; speakerOut.portType=AVAudioSessionPortBuiltInSpeaker;
+    MLTestRoute *btRoute=[MLTestRoute new]; btRoute.inputs=@[builtInMic]; btRoute.outputs=@[btA2DPOut];
+    session.availableInputs=@[builtInMic];
+    session.currentRoute=btRoute;
+
+    MLAudio *btSplit=[lifecycleTestClass new];
+    MLAudioSettings btSplitSettings; [btSplit readAudioSettings:&btSplitSettings];
+    btSplitSettings.enablePreprocessor=YES; btSplitSettings.preferBluetoothHFP=NO; btSplitSettings.preferReceiverOverSpeaker=NO;
+    [btSplit updateAudioSettings:&btSplitSettings];
+    [btSplit start]; FinishActivation(YES); Wait(^BOOL{return btSplit.isRunning;});
+    Check([session.mode isEqual:AVAudioSessionModeDefault] &&
+          (session.options & AVAudioSessionCategoryOptionAllowBluetoothA2DP) &&
+          !(session.options & AVAudioSessionCategoryOptionAllowBluetoothHFP) &&
+          session.preferredInput==builtInMic,
+          @"Bluetooth headphones forced HFP VoiceChat instead of Hi-Fi A2DP + built-in mic split routing");
+    MLTestVoiceInput *btInput=[MLTestVoiceInput new];
+    Check([btSplit configureVoiceProcessingForInput:(AVAudioInputNode *)btInput settings:btSplitSettings error:nil] && !btInput.enabled,
+          @"VPIO stayed enabled during Bluetooth A2DP split routing");
+
+    btSplitSettings.preferBluetoothHFP=YES;
+    [btSplit updateAudioSettings:&btSplitSettings];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return btSplit.isRunning;});
+    Check([session.mode isEqual:AVAudioSessionModeVoiceChat] &&
+          (session.options & AVAudioSessionCategoryOptionAllowBluetoothHFP) &&
+          session.preferredInput==nil,
+          @"Opting into Bluetooth Microphone did not switch back to VoiceChat HFP mode");
+
+    btSplitSettings.preferBluetoothHFP=NO;
+    [btSplit updateAudioSettings:&btSplitSettings];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return btSplit.isRunning;});
+    Check([session.mode isEqual:AVAudioSessionModeDefault] && session.preferredInput==builtInMic,
+          @"Disabling Bluetooth Microphone did not restore A2DP split routing");
+
+    // Simulate unplugging Bluetooth headphones -> automatically switches back to VoiceChat VPIO
+    btRoute.outputs=@[speakerOut];
+    [btSplit routeChanged:[NSNotification notificationWithName:AVAudioSessionRouteChangeNotification object:nil userInfo:@{AVAudioSessionRouteChangeReasonKey:@(AVAudioSessionRouteChangeReasonOldDeviceUnavailable)}]];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return btSplit.isRunning;});
+    Check([session.mode isEqual:AVAudioSessionModeVoiceChat] && session.preferredInput==nil,
+          @"Disconnecting Bluetooth headphones did not restore speakerphone VoiceChat mode");
+
+    // Simulate connecting Bluetooth headphones while already in call -> automatically switches to A2DP split routing
+    btRoute.outputs=@[btHFPOut];
+    [btSplit routeChanged:[NSNotification notificationWithName:AVAudioSessionRouteChangeNotification object:nil userInfo:@{AVAudioSessionRouteChangeReasonKey:@(AVAudioSessionRouteChangeReasonNewDeviceAvailable)}]];
+    FinishDeactivation(); FinishActivation(YES); Wait(^BOOL{return btSplit.isRunning;});
+    Check([session.mode isEqual:AVAudioSessionModeDefault] &&
+          (session.options & AVAudioSessionCategoryOptionAllowBluetoothA2DP) &&
+          !(session.options & AVAudioSessionCategoryOptionAllowBluetoothHFP) &&
+          session.preferredInput==builtInMic,
+          @"Hot-plugging Bluetooth headphones did not switch from VoiceChat HFP into Hi-Fi A2DP + built-in mic");
+    Cleanup(btSplit);
+    Record(@"Bluetooth headphones preserve Hi-Fi A2DP + built-in mic with VoiceChat/HFP hot-plug transitions");
+
+    // 9. Anti-pop protection: soft-knee capture limiter, Bluetooth A2DP 80 Hz HPF,
+    // DataRendered scheduling (no 180 ms reset loop), 30 ms preroll cushion, and terminator fade transitions
+    MLAudio *limitAudio=[NSClassFromString(@"MLAudio") new];
+    MLAudioSettings limitSettings; [limitAudio readAudioSettings:&limitSettings];
+    limitSettings.enablePreprocessor=NO; limitSettings.transmitType=MLTransmitTypeVAD;
+    limitSettings.vadKind=MLVADKindAmplitude; limitSettings.micBoost=1.0f; limitSettings.audioPerPacket=2;
+    [limitAudio updateAudioSettings:&limitSettings];
+    [limitAudio setValue:format forKey:@"_format"];
+    [limitAudio prepareEncoderWithSettings:limitSettings];
+    AVAudioPCMBuffer *midBuf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960];
+    midBuf.frameLength=960;
+    for (UInt32 i=0;i<960;++i) midBuf.floatChannelData[0][i]=0.5f;
+    [limitAudio capture:midBuf];
+    Check(fabsf(limitAudio.peakCleanMic - 20.f*log10f(0.5f)) < 0.05f,
+          @"Soft-knee limiter altered sub-threshold capture levels below 0.85");
+    AVAudioPCMBuffer *clipBuf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960];
+    clipBuf.frameLength=960;
+    for (UInt32 i=0;i<960;++i) clipBuf.floatChannelData[0][i]=(i % 2 == 0) ? 1.8f : -2.5f;
+    [limitAudio capture:clipBuf];
+    Check(limitAudio.peakCleanMic > 20.f*log10f(0.95f) && limitAudio.peakCleanMic < 20.f*log10f(0.991f),
+          @"Soft-knee limiter failed to compress overdrive peaks below hard clipping (1.0)");
+    [limitAudio stop]; Wait(^BOOL{return ![limitAudio isChangingEngine];});
+
+    MLAudio *hpfAudio=[NSClassFromString(@"MLAudio") new];
+    MLAudioSettings hpfSettings; [hpfAudio readAudioSettings:&hpfSettings];
+    hpfSettings.enablePreprocessor=YES; hpfSettings.transmitType=MLTransmitTypeVAD;
+    hpfSettings.vadKind=MLVADKindAmplitude; hpfSettings.audioPerPacket=2;
+    [hpfAudio updateAudioSettings:&hpfSettings];
+    [hpfAudio setValue:format forKey:@"_format"];
+    [hpfAudio prepareEncoderWithSettings:hpfSettings];
+    Ivar bypassIvar=class_getInstanceVariable(NSClassFromString(@"MLAudio"),"_bluetoothA2DPBypass");
+    auto bypassFlag=reinterpret_cast<std::atomic_bool *>(reinterpret_cast<uint8_t *>((__bridge void *)hpfAudio)+ivar_getOffset(bypassIvar));
+    bypassFlag->store(true);
+    AVAudioPCMBuffer *plosiveBuf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960];
+    plosiveBuf.frameLength=960;
+    for (int f=0;f<8;++f) {
+        for (UInt32 i=0;i<960;++i) plosiveBuf.floatChannelData[0][i]=0.8f*sinf(2.f*(float)M_PI*25.f*(float)(f*960+i)/48000.f);
+        [hpfAudio capture:plosiveBuf];
+    }
+    Check(hpfAudio.peakCleanMic < -17.f,
+          @"Bluetooth A2DP 80 Hz high-pass filter did not attenuate 25 Hz plosive rumble by >15 dB");
+    for (int f=0;f<4;++f) {
+        for (UInt32 i=0;i<960;++i) plosiveBuf.floatChannelData[0][i]=0.25f*sinf(2.f*(float)M_PI*1000.f*(float)(f*960+i)/48000.f);
+        [hpfAudio capture:plosiveBuf];
+    }
+    Check(fabsf(hpfAudio.peakCleanMic - 20.f*log10f(0.25f)) < 0.5f,
+          @"Bluetooth A2DP 80 Hz high-pass filter over-attenuated 1 kHz speech");
+    [hpfAudio stop]; Wait(^BOOL{return ![hpfAudio isChangingEngine];});
+
+    // Generate valid 48 kHz Opus packets via MLAudio encoder, then drive playOpusFrame directly.
+    MLAudio *srcAudio=[NSClassFromString(@"MLAudio") new];
+    MLTestCaptureConnection *srcConn=[MLTestCaptureConnection new];
+    MLAudioSettings srcSettings; [srcAudio readAudioSettings:&srcSettings];
+    srcSettings.transmitType=MLTransmitTypeContinuous; srcSettings.enablePreprocessor=NO;
+    srcSettings.quality=96000; srcSettings.audioPerPacket=2;
+    [srcAudio updateAudioSettings:&srcSettings];
+    [srcAudio setMainConnectionForAudio:(MLConnection *)srcConn]; [srcAudio copyAudioOutputMixerDebugInfo];
+    [srcAudio setValue:format forKey:@"_format"]; [srcAudio prepareEncoderWithSettings:srcSettings];
+    AVAudioPCMBuffer *toneBuf=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960];
+    toneBuf.frameLength=960;
+    for (int p=0;p<12;++p) {
+        for (UInt32 i=0;i<960;++i) toneBuf.floatChannelData[0][i]=0.5f*sinf(2.f*(float)M_PI*440.f*(float)(p*960+i)/48000.f);
+        [srcAudio capture:toneBuf];
+    }
+    Check(srcConn.frames.count==12,@"Test Opus encoder fixture did not produce 12 packets");
+    [srcAudio stop]; Wait(^BOOL{return ![srcAudio isChangingEngine];});
+
+    MLAudio *playAudio=[NSClassFromString(@"MLAudio") new];
+    [playAudio setValue:format forKey:@"_format"];
+    id pb=[NSClassFromString(@"MLPlayback") new];
+    MLTestPlaybackPlayer *mockPlayer=[MLTestPlaybackPlayer new];
+    [pb setValue:mockPlayer forKey:@"player"];
+    [playAudio valueForKey:@"_players"][@7]=pb;
+    for (int p=0;p<10;++p) {
+        [playAudio playOpusFrame:srcConn.frames[(NSUInteger)p] session:7 sequence:(uint64_t)(p*2) terminator:NO];
+    }
+    // Expect 1 preroll buffer (1920 frames) + 10 decoded 20 ms buffers (960 frames) = 11 total scheduled.
+    Check(mockPlayer.callbackTypes.count==11 && mockPlayer.stopCount==0,
+          @"Continuous 240ms playback unexpectedly triggered stop/reset loop or dropped buffers");
+    for (NSNumber *cbType in mockPlayer.callbackTypes) {
+        Check(cbType.integerValue==AVAudioPlayerNodeCompletionDataRendered,
+              @"Playback scheduling did not use AVAudioPlayerNodeCompletionDataRendered");
+    }
+    Check(mockPlayer.frameLengths.firstObject.unsignedIntValue==1920 &&
+          fabsf(mockPlayer.firstSamples.firstObject.floatValue)<1e-6f &&
+          fabsf(mockPlayer.lastSamples.firstObject.floatValue)<1e-6f,
+          @"Idle playout did not prepend a 40ms (2-quantum) zero-filled preroll cushion");
+    Check(fabsf(mockPlayer.firstSamples[1].floatValue)<0.05f,
+          @"Utterance start did not apply a smooth cosine fade-in");
+
+    // Empty terminator closes utterance with ramp-to-zero tail and avoids bogus PLC on resumed packet after short gap.
+    [playAudio playOpusFrame:[NSData data] session:7 sequence:20 terminator:YES];
+    Check(mockPlayer.frameLengths.count==12 && mockPlayer.frameLengths.lastObject.unsignedIntValue==240 &&
+          fabsf(mockPlayer.lastSamples.lastObject.floatValue)<0.05f,
+          @"Empty terminator did not append a smooth fade-out tail to zero");
+    NSUInteger countBeforeResume=mockPlayer.frameLengths.count;
+    [playAudio playOpusFrame:srcConn.frames[10] session:7 sequence:26 terminator:NO];
+    Check(mockPlayer.frameLengths.count==countBeforeResume+1,
+          @"Resuming speech after terminator triggered bogus PLC buffers or re-triggered preroll");
+    Check(fabsf(mockPlayer.firstSamples.lastObject.floatValue)<0.05f,
+          @"Resumed utterance after terminator did not fade in smoothly");
+
+    // Cross-ramp continuity: a sequence jump (>10 ticks) while audio is still queued must
+    // blend smoothly from the previous buffer's lastSample rather than snapping to 0.0f.
+    float prevEndSample=mockPlayer.lastSamples.lastObject.floatValue;
+    Check(fabsf(prevEndSample)>0.02f, @"Expected non-zero end sample before mid-stream sequence jump");
+    [playAudio playOpusFrame:srcConn.frames[11] session:7 sequence:50 terminator:NO];
+    Check(fabsf(mockPlayer.firstSamples.lastObject.floatValue - prevEndSample)<0.05f,
+          @"Sequence jump while queued snapped to 0 instead of cross-ramping from lastSample");
+
+    // Underrun recovery when DataRendered callbacks lag behind real-time mixer consumption:
+    // once wall-clock playoutEndUptime expires, the next packet must re-insert preroll and fade in from 0.
+    Ivar endUptimeIvar=class_getInstanceVariable(NSClassFromString(@"MLPlayback"),"playoutEndUptime");
+    double *endUptimePtr=reinterpret_cast<double *>(reinterpret_cast<uint8_t *>((__bridge void *)pb)+ivar_getOffset(endUptimeIvar));
+    *endUptimePtr=NSProcessInfo.processInfo.systemUptime - 0.010;
+    NSUInteger countBeforeUnderrunRecovery=mockPlayer.frameLengths.count;
+    [playAudio playOpusFrame:srcConn.frames[5] session:7 sequence:52 terminator:NO];
+    Check(mockPlayer.frameLengths.count==countBeforeUnderrunRecovery+2 &&
+          mockPlayer.frameLengths[countBeforeUnderrunRecovery].unsignedIntValue==1920 &&
+          fabsf(mockPlayer.firstSamples.lastObject.floatValue)<0.05f,
+          @"Late second packet after mixer underrun failed to re-insert preroll and fade in cleanly");
+    [playAudio stop]; Wait(^BOOL{return ![playAudio isChangingEngine];});
+    Record(@"anti-pop soft limiter, Bluetooth A2DP 80 Hz HPF, DataRendered preroll, and click-free terminator transitions");
+
+    // 10. libopus rejects OPUS_SET_APPLICATION after the first frame; the switch must be
+    // retried after the next utterance reset instead of being recorded as applied.
+    MLAudio *appAudio=[NSClassFromString(@"MLAudio") new];
+    MLTestCaptureConnection *appConn=[MLTestCaptureConnection new];
+    MLAudioSettings appSettings; [appAudio readAudioSettings:&appSettings];
+    appSettings.quality=96000; appSettings.audioPerPacket=2; appSettings.enablePreprocessor=NO;
+    appSettings.opusForceCELTMode=NO; appSettings.transmitType=MLTransmitTypeContinuous;
+    [appAudio updateAudioSettings:&appSettings];
+    [appAudio setMainConnectionForAudio:(MLConnection *)appConn]; [appAudio copyAudioOutputMixerDebugInfo];
+    [appAudio setValue:format forKey:@"_format"]; [appAudio prepareEncoderWithSettings:appSettings];
+    [appAudio capture:loud];
+    Check([[appAudio copyAudioEncoderDebugInfo][@"application"] intValue]==2049,@"Original Sound 96k did not start in Opus AUDIO mode");
+    [appAudio setBandwidthLimit:72000];
+    [appAudio capture:loud];
+    Check([[appAudio valueForKey:@"_appliedApplication"] intValue]==[[appAudio copyAudioEncoderDebugInfo][@"application"] intValue],
+          @"Encoder bookkeeping recorded an Opus application switch that libopus rejected mid-stream");
+    [appAudio setLocalMuted:YES deafened:NO]; [appAudio copyAudioOutputMixerDebugInfo];
+    [appAudio setLocalMuted:NO deafened:NO]; [appAudio copyAudioOutputMixerDebugInfo];
+    [appAudio capture:loud];
+    Check([[appAudio copyAudioEncoderDebugInfo][@"application"] intValue]==2048,
+          @"Server bandwidth clamp never switched Opus to VOIP after the utterance-boundary reset");
+    [appAudio stop]; Wait(^BOOL{return ![appAudio isChangingEngine];});
+    Record(@"Opus application switches deferred to the next encoder reset instead of being silently lost");
 }
 static void SpeakingIndicatorTests(void) {
     MLServerModel *model=[[MLServerModel alloc] initWithConnection:nil];
@@ -911,6 +1458,7 @@ static void RunTests(void) {
         Record(@"disconnect cancels queued unmute and foreground recovery");
         CaptureTests();
         VoiceQualityTests();
+        StudioQualityTests(test);
         DeafenTests();
         CaptureHealthTests(test);
         ConnectedInterruptionTests(test);
@@ -919,6 +1467,76 @@ static void RunTests(void) {
         NonBlockingEngineTests(test);
         ConfigurationReconciliationTests(test);
         MLVoiceIngressTests(^(NSString *name){Record(name);});
+        {
+            session=[MLTestSession new];
+            MLAudio *audio=[test new];
+            [audio start]; FinishActivation(YES);
+            Wait(^BOOL{return ![audio isChangingEngine];});
+            Check(fabs(session.preferredIOBufferDuration - 0.02) < 0.001, @"Default 20ms packet cadence should prefer 20ms IO buffer duration");
+            [audio setLocalMuted:YES deafened:NO];
+            Wait(^BOOL{
+                NSTimer *timer=[audio valueForKey:@"_captureMonitorTimer"];
+                return timer && timer.timeInterval >= 9.0;
+            });
+            [audio setLocalMuted:NO deafened:NO];
+            Wait(^BOOL{
+                NSTimer *timer=[audio valueForKey:@"_captureMonitorTimer"];
+                return timer && timer.timeInterval <= 2.5;
+            });
+
+            AVAudioFormat *format=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:48000 channels:1 interleaved:NO];
+            [audio setValue:format forKey:@"_format"];
+            AVAudioPCMBuffer *b1=[audio sidetoneBufferWithCapacity:960];
+            [audio recycleSidetoneBuffer:b1];
+            AVAudioPCMBuffer *b2=[audio sidetoneBufferWithCapacity:960];
+            Check(b1 == b2 && b1.frameCapacity >= 2880, @"Sidetone buffer pool did not reuse recycled PCM buffer");
+
+            __block NSUInteger muteNotifications=0;
+            __block BOOL lastSystemMute=NO;
+            id observer=[NSNotificationCenter.defaultCenter addObserverForName:MLAudioSystemInputMuteDidChangeNotification object:audio queue:nil usingBlock:^(NSNotification *note) {
+                ++muteNotifications;
+                lastSystemMute=[note.userInfo[MLAudioSystemInputMutedKey] boolValue];
+            }];
+            @try {
+                [audio systemInputMuteChanged:[NSNotification notificationWithName:AVAudioApplicationInputMuteStateChangeNotification object:nil userInfo:@{AVAudioApplicationMuteStateKey:@YES}]];
+                Wait(^BOOL{return muteNotifications == 1;});
+                Check(lastSystemMute == YES, @"System input mute change notification did not forward muted state");
+                [audio setLocalMuted:YES deafened:NO];
+                [audio systemInputMuteChanged:[NSNotification notificationWithName:AVAudioApplicationInputMuteStateChangeNotification object:nil userInfo:@{AVAudioApplicationMuteStateKey:@YES}]];
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+                Check(muteNotifications == 1, @"Matching local mute state echoed redundant system mute notification");
+            } @finally {
+                [NSNotificationCenter.defaultCenter removeObserver:observer];
+            }
+            Cleanup(audio);
+            Record(@"dynamic IO buffer duration, idle monitor cadence, sidetone buffer pool reuse and system mute sync");
+        }
+        {
+            MLVersion *clientVersion=MLVersion.sharedVersion;
+            NSString *origRelease=[clientVersion.releaseString copy];
+            NSString *origOS=[clientVersion.osName copy];
+            NSString *origOSVer=[clientVersion.osVersion copy];
+            @try {
+                NSString *expectedOS=UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad ? @"iPadOS" : @"iOS";
+                NSString *shortVer=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+                NSString *buildVer=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+                Check([clientVersion.osName isEqualToString:expectedOS],@"Client Version did not distinguish iOS/iPadOS");
+                Check(clientVersion.osVersion.length>0 && [clientVersion.osVersion isEqualToString:UIDevice.currentDevice.systemVersion],@"Client Version did not populate OS version");
+                Check([clientVersion.releaseString containsString:expectedOS] &&
+                      [clientVersion.releaseString containsString:shortVer] &&
+                      [clientVersion.releaseString containsString:buildVer],
+                      @"Client Version release string missing OS name, marketing version, or internal build number");
+                [clientVersion setOverrideOSName:@"iPadOS"];
+                [clientVersion setOverrideOSVersion:@"27.2"];
+                Check([clientVersion.osName isEqualToString:@"iPadOS"] && [clientVersion.osVersion isEqualToString:@"27.2"],
+                      @"MLVersion override methods failed");
+                Record(@"distinct iOS/iPadOS reporting, system os_version, and release with internal build number");
+            } @finally {
+                [clientVersion setOverrideReleaseString:origRelease];
+                [clientVersion setOverrideOSName:origOS];
+                [clientVersion setOverrideOSVersion:origOSVer];
+            }
+        }
         }
         [results addObject:@"ALL TESTS PASSED"];
     } @catch (NSException *error) {

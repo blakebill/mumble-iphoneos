@@ -26,8 +26,10 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     UITabBarController        *_tabBarController;
     MUPublicServerListFetcher *_publistFetcher;
     BOOL                      _connectionActive;
+    BOOL                      _notificationAuthorizationRequested;
     UINavigationController    *_onboardingNavigationController;
     NSURL                     *_pendingMumbleURL;
+    __weak UIAlertController  *_switchServerAlert;
 }
 - (void) setupAudio;
 @end
@@ -53,10 +55,20 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(credentialStorageFailed:) name:MUCredentialStorageDidFailNotification object:nil];
     
     [MUNotificationController sharedController];
+    [MUConnectionController sharedController];
     
-    // Set libmumble release string
-    [[MLVersion sharedVersion] setOverrideReleaseString:
-        [NSString stringWithFormat:@"Mumble for iOS %@", [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]]];
+    // Set libmumble release, platform name and OS version
+    NSString *shortVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSString *buildVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"];
+    NSString *osName = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPadOS" : @"iOS";
+    NSString *osVersion = UIDevice.currentDevice.systemVersion;
+    NSString *releaseString = buildVersion.length
+        ? [NSString stringWithFormat:@"Mumble for %@ %@ (%@)", osName, shortVersion, buildVersion]
+        : [NSString stringWithFormat:@"Mumble for %@ %@", osName, shortVersion];
+    MLVersion *version = [MLVersion sharedVersion];
+    [version setOverrideReleaseString:releaseString];
+    [version setOverrideOSName:osName];
+    [version setOverrideOSVersion:osVersion];
     
     // Enable Opus unconditionally
 
@@ -66,6 +78,7 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
                                                                 [NSNumber numberWithFloat:1.0f],   @"AudioOutputVolume",
                                                                 [NSNumber numberWithFloat:0.6f],   @"AudioVADAbove",
                                                                 [NSNumber numberWithFloat:0.3f],   @"AudioVADBelow",
+                                                                [NSNumber numberWithFloat:0.35f],  @"AudioVADHoldTime",
                                                                 @"amplitude",                      @"AudioVADKind",
                                                                 @"vad",                            @"AudioTransmitMethod",
                                                                 [NSNumber numberWithBool:YES],     @"AudioPreprocessor",
@@ -75,6 +88,7 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
                                                                 [NSNumber numberWithFloat:0.2f],   @"AudioSidetoneVolume",
                                                                 [NSNumber numberWithBool:YES],     @"AudioSpeakerPhoneMode",
                                                                 [NSNumber numberWithBool:NO],      @"AudioOpusLowDelay",
+                                                                [NSNumber numberWithBool:NO],      @"AudioBluetoothHFP",
                                                                 // Network
                                                                 [NSNumber numberWithBool:NO],      @"NetworkForceTCP",
                                                                 @"MumbleUser",                     @"DefaultUserName",
@@ -157,28 +171,84 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
 }
 
 - (BOOL) openMumbleURL:(NSURL *)url {
-    if (![[url scheme] isEqualToString:@"mumble"]) {
+    NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+    if (!components || [components.scheme caseInsensitiveCompare:@"mumble"] != NSOrderedSame) {
         return NO;
     }
+    NSString *hostname = [components.host stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([hostname hasPrefix:@"["] && [hostname hasSuffix:@"]"] && hostname.length > 2) {
+        hostname = [hostname substringWithRange:NSMakeRange(1, hostname.length - 2)];
+    }
+    if (!hostname.length) {
+        return NO;
+    }
+    NSNumber *port = components.port;
+    if (port && (port.integerValue <= 0 || port.integerValue > UINT16_MAX)) {
+        return NO;
+    }
+    NSUInteger portValue = port ? port.unsignedIntegerValue : 64738;
+    NSMutableArray<NSString *> *channelPath = [NSMutableArray array];
+    for (NSString *rawSegment in [components.percentEncodedPath componentsSeparatedByString:@"/"]) {
+        if (!rawSegment.length) continue;
+        NSString *decoded = rawSegment.stringByRemovingPercentEncoding ?: rawSegment;
+        if (decoded.length) [channelPath addObject:decoded];
+    }
+    NSString *displayName = nil;
+    for (NSURLQueryItem *item in components.queryItems) {
+        if ([item.name caseInsensitiveCompare:@"title"] == NSOrderedSame && item.value.length) {
+            displayName = item.value;
+            break;
+        }
+    }
+    NSString *username = components.user.length ? components.user : [NSUserDefaults.standardUserDefaults stringForKey:@"DefaultUserName"];
+    NSString *password = components.password;
     if (_onboardingNavigationController) {
         _pendingMumbleURL = url;
         return YES;
     }
     MUConnectionController *connController = [MUConnectionController sharedController];
+    void (^connect)(void) = ^{
+        if (connController.hasActiveSession || connController.hasPendingConnection) {
+            [connController disconnectFromServer];
+        }
+        self->_tabBarController.selectedViewController = self->_navigationController;
+        [self reloadPreferences];
+        UIViewController *parent = self->_navigationController.topViewController ?: self->_navigationController;
+        [connController connectToHostname:hostname
+                                     port:portValue
+                             withUsername:username
+                              andPassword:password
+                              displayName:displayName
+                              channelPath:channelPath
+                 withParentViewController:parent];
+    };
     if (connController.hasActiveSession || connController.hasPendingConnection) {
-        return NO;
+        UIViewController *presenter = _window.rootViewController;
+        while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
+            presenter = presenter.presentedViewController;
+        }
+        if (!presenter) return NO;
+        NSString *targetLabel = displayName.length ? displayName : (portValue == 64738 ? hostname : [NSString stringWithFormat:@"%@:%lu", hostname, (unsigned long)portValue]);
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Switch Server?", nil)
+                                                                       message:[NSString stringWithFormat:NSLocalizedString(@"Disconnect from the current server and connect to %@?", nil), targetLabel]
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Connect", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            connect();
+        }]];
+        UIAlertController *existingSwitchAlert = _switchServerAlert;
+        _switchServerAlert = alert;
+        if (existingSwitchAlert && existingSwitchAlert == presenter && existingSwitchAlert.presentingViewController) {
+            UIViewController *host = existingSwitchAlert.presentingViewController;
+            [existingSwitchAlert dismissViewControllerAnimated:NO completion:^{
+                [host presentViewController:alert animated:YES completion:nil];
+            }];
+        } else {
+            [presenter presentViewController:alert animated:YES completion:nil];
+        }
+        return YES;
     }
-    NSString *hostname = [url host];
-    NSNumber *port = [url port];
-    NSString *username = [url user];
-    NSString *password = [url password];
-    _tabBarController.selectedViewController = _navigationController;
-    [self reloadPreferences];
-    UIViewController *parent = _navigationController.visibleViewController;
-    if (parent == nil) {
-        parent = _navigationController;
-    }
-    [connController connectToHostname:hostname port:port ? [port integerValue] : 64738 withUsername:username andPassword:password withParentViewController:parent];
+    connect();
     return YES;
 }
 
@@ -205,31 +275,21 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     
     settings.vadMin = [defaults floatForKey:@"AudioVADBelow"];
     settings.vadMax = [defaults floatForKey:@"AudioVADAbove"];
+    settings.vadHoldTime = [defaults objectForKey:@"AudioVADHoldTime"] ? [defaults floatForKey:@"AudioVADHoldTime"] : 0.35f;
     
     NSString *quality = [defaults stringForKey:@"AudioQualityKind"];
     if ([quality isEqualToString:@"low"]) {
-
-        settings.quality = 16000;
-        settings.audioPerPacket = 6;
-    } else if ([quality isEqualToString:@"balanced"]) {
-
-        settings.quality = 40000;
+        settings.quality = 24000;
+        settings.audioPerPacket = 4;
+    } else if ([quality isEqualToString:@"high"]) {
+        settings.quality = 96000;
         settings.audioPerPacket = 2;
-    } else if ([quality isEqualToString:@"high"] || [quality isEqualToString:@"opus"]) {
-
-        settings.quality = 72000;
-        settings.audioPerPacket = 1;
     } else {
-
-        settings.quality = (int) [defaults integerForKey:@"AudioQualityBitrate"];
-        settings.audioPerPacket = (int) [defaults integerForKey:@"AudioQualityFrames"];
+        settings.quality = 48000;
+        settings.audioPerPacket = 2;
     }
     
-    settings.noiseSuppression = -42; /* -42 dB */
-    settings.amplification = 20.0f;
-    settings.jitterBufferSize = 0; /* 10 ms */
     settings.volume = [defaults floatForKey:@"AudioOutputVolume"];
-    settings.outputDelay = 0; /* 10 ms */
     settings.micBoost = [defaults floatForKey:@"AudioMicBoost"];
     settings.enablePreprocessor = [defaults boolForKey:@"AudioPreprocessor"];
     settings.enableEchoCancellation = settings.enablePreprocessor;
@@ -244,6 +304,7 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     }
     
     settings.opusForceCELTMode = [defaults boolForKey:@"AudioOpusLowDelay"];
+    settings.preferBluetoothHFP = [defaults boolForKey:@"AudioBluetoothHFP"];
     
     MLAudio *audio = [MLAudio sharedAudio];
     [audio updateAudioSettings:&settings];
@@ -253,6 +314,7 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
 // Reload application preferences...
 - (void) reloadPreferences {
     [self setupAudio];
+    [[MUConnectionController sharedController] setForceTCP:[NSUserDefaults.standardUserDefaults boolForKey:@"NetworkForceTCP"]];
 }
 
 - (void)setAudioTransmitMethod:(NSString *)method {
@@ -274,15 +336,31 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
 }
 
 
+- (void)requestNotificationAuthorizationIfNeeded {
+    NSAssert(NSThread.isMainThread, @"Notification authorization runs on the main thread");
+    if (_notificationAuthorizationRequested) return;
+    _notificationAuthorizationRequested = YES;
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+        if (settings.authorizationStatus == UNAuthorizationStatusNotDetermined) {
+            [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound) completionHandler:^(BOOL granted, NSError *error) {
+                (void)granted;
+                (void)error;
+            }];
+        }
+    }];
+}
+
 - (void)credentialStorageFailed:(NSNotification *)notification {
     if(_window.rootViewController)[MUNotificationController.sharedController addNotification:NSLocalizedString(@"The credentials could not be saved securely. Please try again.", nil) fromViewController:_window.rootViewController];
 }
 
 - (void)connectionStateChanged:(NSNotification *)notification {
+    if (notification.object != MUConnectionController.sharedController) return;
     BOOL active=[(MUConnectionController *)notification.object hasActiveSession];
     if(active==_connectionActive)return;
     _connectionActive=active;
-    if(active){[self reloadPreferences];[MLAudio.sharedAudio start];[MLAudio.sharedAudio resumeIfNeeded];}
+    if(active){[self requestNotificationAuthorizationIfNeeded];[self reloadPreferences];[MLAudio.sharedAudio start];[MLAudio.sharedAudio resumeIfNeeded];}
     else [MLAudio.sharedAudio stop];
 }
 

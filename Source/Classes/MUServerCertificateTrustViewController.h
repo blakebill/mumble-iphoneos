@@ -4,14 +4,13 @@
 
 #import "MUCertificateViewController.h"
 
-@class MLConnection;
 @class MUServerCertificateTrustViewController;
 
-@protocol MUServerCertificateTrustViewControllerProtocol
+@protocol MUServerCertificateTrustViewControllerProtocol <NSObject>
 - (void) serverCertificateTrustViewControllerDidDismiss:(MUServerCertificateTrustViewController *)trustView;
 @end
 
-@interface MUServerCertificateTrustViewController : MUCertificateViewController
+@interface MUServerCertificateTrustViewController : MUCertificateViewController <UIAdaptivePresentationControllerDelegate>
 - (id<MUServerCertificateTrustViewControllerProtocol>) delegate;
 - (void) setDelegate:(id<MUServerCertificateTrustViewControllerProtocol>)delegate;
 @end

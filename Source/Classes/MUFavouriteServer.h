@@ -7,12 +7,12 @@
 - (id) initWithDisplayName:(NSString *)displayName hostName:(NSString *)hostName port:(NSUInteger)port userName:(NSString *)userName password:(NSString *)passWord;
 - (id) init;
 
-@property (assign)  NSInteger   primaryKey;
-@property (copy)    NSString    *displayName;
-@property (copy)    NSString    *hostName;
-@property (assign)  NSUInteger  port;
-@property (copy)    NSString    *userName;
-@property (copy)    NSString    *password;
+@property (nonatomic, assign) NSInteger   primaryKey;
+@property (nonatomic, copy)   NSString    *displayName;
+@property (nonatomic, copy)   NSString    *hostName;
+@property (nonatomic, assign) NSUInteger  port;
+@property (nonatomic, copy)   NSString    *userName;
+@property (nonatomic, copy)   NSString    *password;
 
 - (BOOL) hasPrimaryKey;
 - (NSComparisonResult) compare:(MUFavouriteServer *)favServ;

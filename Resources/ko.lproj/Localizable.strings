@@ -16,9 +16,9 @@
 "1 attachment" = "첨부 파일 1개";
 "1 image" = "이미지 1개";
 "1 member" = "멤버 1명";
-"16 kbit/s, 60 ms audio per packet" = "16 kbit/s, 패킷당 오디오 60 ms";
-"40 kbit/s, 20 ms audio per packet" = "40 kbit/s, 패킷당 오디오 20 ms";
-"72 kbit/s, 10 ms audio per packet" = "72 kbit/s, 패킷당 오디오 10 ms";
+"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 패킷당 오디오 40 ms";
+"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 패킷당 오디오 20 ms";
+"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 패킷당 오디오 20 ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "인증서는 서버에서 본인 확인에 사용됩니다. 새로 생성하거나 기존 인증서를 가져오세요.";
 "A certificate is needed to connect to this server" = "이 서버에 연결하려면 인증서가 필요합니다";
 "A certificate with the same name already exist." = "같은 이름의 인증서가 이미 있습니다.";
@@ -74,7 +74,6 @@
 "Create" = "생성";
 "Current Certificate" = "현재 인증서";
 "Current Channel" = "현재 채널";
-"Custom" = "커스텀";
 "Delete" = "삭제";
 "Delete Certificate Chain" = "인증서 체인 삭제";
 "Delete Favourite" = "즐겨찾기 삭제";
@@ -277,7 +276,7 @@
 "Voice Activity" = "음성 감지";
 "Voice Activity Help" = "음성 감지 도움말";
 "Voice Isolation" = "음성 분리";
-"Voice Processing" = "음성 처리";
+"Original Sound" = "원본 사운드";
 "Website" = "웹사이트";
 "Welcome" = "환영합니다";
 "Welcome Message" = "환영 메시지";
@@ -291,7 +290,7 @@
 "You were banned" = "차단되었습니다";
 "You were kicked" = "서버에서 내보내졌습니다";
 "Your certificate" = "내 인증서";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS가 에코 제거, 잡음 감소, 마이크 레벨을 처리합니다. 연결 전에 마이크 모드를 선택할 수 있습니다. 사용 가능한 모드는 기기와 오디오 경로에 따라 다릅니다.";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "iOS 음성 통화 처리로 에코 제거, 잡음 감소 및 마이크 레벨을 자동 조절합니다. 더 풍부한 음질을 원하면 ‘원본 사운드’를 켜거나 연결 전에 마이크 모드를 선택하세요.";
 "—" = "—";
 "Quick Connect" = "빠른 연결";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "개인정보 처리방침";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "서버를 전환하시겠습니까?";
+"Disconnect from the current server and connect to %@?" = "현재 서버와의 연결을 끊고 %@에 연결하시겠습니까?";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "스피커, 수화기 또는 Bluetooth 오디오 기기 선택";
+"Toggle Mute" = "음소거 전환";
+"Toggle Deafen" = "스피커 음소거 전환";
+"Hold Time" = "유지 시간";
+"%d ms" = "%d ms";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "답장";
+"Replying to %@" = "%@님에게 답장 중";
+"Direct Message" = "개인 메시지";
+"View Image" = "이미지 보기";
+"Open Link" = "링크 열기";
+"Send with Effect" = "효과와 함께 보냄";
+"Slam" = "쿵";
+"Gentle" = "부드럽게";
+"Invisible Ink" = "보이지 않는 잉크";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "Bluetooth 마이크";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "Bluetooth 마이크를 끄면 고음질 Bluetooth 오디오와 함께 iPhone 마이크를 사용합니다.";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "통화 필터링 없이 iPhone 마이크 어레이로 전대역 원본 사운드를 수음하며, 지원 기기에서는 하드웨어 에코 제거를 사용합니다. 시끄러운 환경이나 에코가 발생할 때는 끄세요.";
+"Hardware Echo Cancellation: Active" = "하드웨어 에코 제거: 활성";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "하드웨어 에코 제거: 비활성(헤드폰 권장)";
+"Hardware Echo Cancellation: Available on built-in speaker" = "하드웨어 에코 제거: 내장 스피커에서 사용 가능";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "하드웨어 에코 제거: 이 기기에서 지원되지 않음(헤드폰 권장)";

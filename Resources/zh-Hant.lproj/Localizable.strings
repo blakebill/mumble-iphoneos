@@ -16,9 +16,9 @@
 "1 attachment" = "1 個附件";
 "1 image" = "1 張圖片";
 "1 member" = "1 位成員";
-"16 kbit/s, 60 ms audio per packet" = "16 kbit/s，每包 60 ms 音訊";
-"40 kbit/s, 20 ms audio per packet" = "40 kbit/s，每包 20 ms 音訊";
-"72 kbit/s, 10 ms audio per packet" = "72 kbit/s，每包 10 ms 音訊";
+"24 kbit/s, 40 ms audio per packet" = "24 kbit/s，每包 40 ms 音訊";
+"48 kbit/s, 20 ms audio per packet" = "48 kbit/s，每包 20 ms 音訊";
+"96 kbit/s, 20 ms audio per packet" = "96 kbit/s，每包 20 ms 音訊";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "憑證用於向伺服器證明你的身份。可以生成新憑證或匯入已有的身份憑證。";
 "A certificate is needed to connect to this server" = "連接此伺服器需要憑證";
 "A certificate with the same name already exist." = "已存在同名憑證。";
@@ -74,7 +74,6 @@
 "Create" = "創建";
 "Current Certificate" = "當前憑證";
 "Current Channel" = "當前頻道";
-"Custom" = "自定義";
 "Delete" = "刪除";
 "Delete Certificate Chain" = "刪除憑證鏈";
 "Delete Favourite" = "刪除收藏";
@@ -277,7 +276,7 @@
 "Voice Activity" = "語音激活";
 "Voice Activity Help" = "語音檢測幫助";
 "Voice Isolation" = "語音隔離";
-"Voice Processing" = "語音處理";
+"Original Sound" = "高保真原聲";
 "Website" = "網頁";
 "Welcome" = "歡迎";
 "Welcome Message" = "歡迎消息";
@@ -291,7 +290,7 @@
 "You were banned" = "你已被封禁";
 "You were kicked" = "你已被踢出";
 "Your certificate" = "你的憑證";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS 負責回聲消除、降噪和麥克風音量處理。你可以在連接前選擇麥克風模式。可用模式取決於設備和音訊路由。";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "使用 iOS 通話語音處理進行回聲消除、降噪與音量自動調節。開啟「高保真原聲」可獲得更飽滿的音質，或在連線前選擇麥克風模式。";
 "—" = "—";
 "Quick Connect" = "快速連線";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "隱私權政策";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "切換伺服器？";
+"Disconnect from the current server and connect to %@?" = "要中斷目前伺服器的連線並連線到 %@ 嗎？";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "選擇揚聲器、聽筒或藍牙音訊裝置";
+"Toggle Mute" = "切換靜音";
+"Toggle Deafen" = "切換停聽";
+"Hold Time" = "保持時間";
+"%d ms" = "%d 毫秒";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "回覆";
+"Replying to %@" = "正在回覆 %@";
+"Direct Message" = "私訊";
+"View Image" = "檢視圖片";
+"Open Link" = "打開連結";
+"Send with Effect" = "附帶效果傳送";
+"Slam" = "震撼";
+"Gentle" = "輕柔";
+"Invisible Ink" = "隱形墨水";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "藍牙麥克風";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "關閉藍牙麥克風可在保持高音質藍牙音訊播放的同時，使用 iPhone 機身麥克風收音。";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "直接透過 iPhone 多麥克風陣列擷取全頻帶原聲，不經通話濾波，並在支援的裝置上啟用硬體回聲消除。嘈雜環境或出現回聲時請關閉。";
+"Hardware Echo Cancellation: Active" = "硬體回聲消除：已啟用";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "硬體回聲消除：未啟用（建議配戴耳機）";
+"Hardware Echo Cancellation: Available on built-in speaker" = "硬體回聲消除：機身擴音可用";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "硬體回聲消除：此裝置不支援（建議配戴耳機）";

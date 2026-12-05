@@ -11,8 +11,7 @@
     MLServerModel                                 *_serverModel;
     NSMutableArray                                *_modelItems;
     NSMutableDictionary                           *_userIndexMap;
-    NSMutableDictionary                           *_channelIndexMap;
-    id<MUMessageRecipientViewControllerDelegate>  _delegate;
+    __weak id<MUMessageRecipientViewControllerDelegate> _delegate;
     BOOL _refreshScheduled;
 }
 - (void) rebuildModelArrayFromChannel:(MLChannel *)channel;
@@ -43,16 +42,11 @@
 
 - (void) rebuildModelArrayFromChannel:(MLChannel *)channel {
     _modelItems = [[NSMutableArray alloc] init];
-
     _userIndexMap = [[NSMutableDictionary alloc] init];
-
-    _channelIndexMap = [[NSMutableDictionary alloc] init];
-
-    [self addChannelTreeToModel:channel indentLevel:0];
+    if (channel) [self addChannelTreeToModel:channel indentLevel:0];
 }
 
 - (void) addChannelTreeToModel:(MLChannel *)channel indentLevel:(NSInteger)indentLevel {
-    [_channelIndexMap setObject:[NSNumber numberWithUnsignedInteger:[_modelItems count]] forKey:[NSNumber numberWithUnsignedInteger:[channel channelId]]];
     [_modelItems addObject:[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInteger:indentLevel], @"indentLevel", channel, @"object", nil]];
 
     for (MLUser *user in [channel users]) {
@@ -65,15 +59,9 @@
 }
 
 - (NSInteger) indexForUser:(MLUser *)user {
+    if (!user) return NSNotFound;
     NSNumber *index = _userIndexMap[@(user.session)];
-    NSInteger userIndex = index ? 1 + index.integerValue : NSNotFound;
-    return userIndex;
-}
-
-- (NSInteger) indexForChannel:(MLChannel *)channel {
-    NSNumber *index = _channelIndexMap[@(channel.channelId)];
-    NSInteger channelIndex = index ? 1 + index.integerValue : NSNotFound;
-    return channelIndex;
+    return index ? 1 + index.integerValue : NSNotFound;
 }
 
 - (void)reloadUser:(MLUser *)user {
@@ -81,6 +69,7 @@
     NSInteger row = [self indexForUser:user];
     if (row == NSNotFound) return;
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    if (!cell || ![cell.contentConfiguration isKindOfClass:UIListContentConfiguration.class]) return;
     cell.accessoryView = [MUUserStateAcessoryView viewForUser:user];
     UIListContentConfiguration *content = [(UIListContentConfiguration *)cell.contentConfiguration copy];
     content.image = [MUImage userTalkSymbolForState:user.talkState];
@@ -108,6 +97,7 @@
     _refreshScheduled = NO;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 48;
+    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 
     self.navigationItem.title = NSLocalizedString(@"Message Recipient", nil);
@@ -188,12 +178,12 @@
 - (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     if ([indexPath row] == 0) {
         [_delegate messageRecipientViewControllerDidSelectCurrentChannel:self];
-    } else {
-        NSDictionary *dict = [_modelItems objectAtIndex:[indexPath row]-1];
-        id object = [dict objectForKey:@"object"];
-        if ([object class] == [MLChannel class]) {
+    } else if ((NSUInteger)(indexPath.row - 1) < _modelItems.count) {
+        NSDictionary *dict = _modelItems[(NSUInteger)(indexPath.row - 1)];
+        id object = dict[@"object"];
+        if ([object isKindOfClass:[MLChannel class]]) {
             [_delegate messageRecipientViewController:self didSelectChannel:object];
-        } else if ([object class] == [MLUser class]) {
+        } else if ([object isKindOfClass:[MLUser class]]) {
             [_delegate messageRecipientViewController:self didSelectUser:object];
         }
     }
@@ -223,53 +213,7 @@
 - (void)serverModel:(MLServerModel *)model userMoved:(MLUser *)user toChannel:(MLChannel *)channel fromChannel:(MLChannel *)previous byUser:(MLUser *)actor { [self scheduleRefresh]; }
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath { return UITableViewAutomaticDimension; }
 
-- (void) serverModel:(MLServerModel *)model userSelfMuted:(MLUser *)user {
-}
-
-- (void) serverModel:(MLServerModel *)model userRemovedSelfMute:(MLUser *)user {
-}
-
-- (void) serverModel:(MLServerModel *)model userSelfMutedAndDeafened:(MLUser *)user {
-}
-
-- (void) serverModel:(MLServerModel *)model userRemovedSelfMuteAndDeafen:(MLUser *)user {
-}
-
 - (void) serverModel:(MLServerModel *)model userSelfMuteDeafenStateChanged:(MLUser *)user {
-    [self reloadUser:user];
-}
-
-// --
-
-- (void) serverModel:(MLServerModel *)model userMutedAndDeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUnmutedAndUndeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userMuted:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUnmuted:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userDeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUndeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userSuppressed:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUnsuppressed:(MLUser *)user byUser:(MLUser *)actor {
     [self reloadUser:user];
 }
 

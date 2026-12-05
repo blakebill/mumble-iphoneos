@@ -40,7 +40,7 @@ int main() { @autoreleasepool {
     auto *chunk=queue.front();
     assert(chunk->frames==128 && chunk->buffer.floatChannelData[0][0]==512 && chunk->buffer.floatChannelData[0][127]==639);
     queue.pop();
-    printf("PASS: 100000 callbacks reuse four buffers; bounded overflow, invalid sizes and large-buffer slicing\n");
+    printf("PASS: 100000 callbacks reuse ring buffers; bounded overflow, invalid sizes and large-buffer slicing\n");
 
     for (bool interleaved:{false,true}) {
         AVAudioFormat *stereo=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:44100 channels:2 interleaved:interleaved];

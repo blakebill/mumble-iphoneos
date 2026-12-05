@@ -16,9 +16,9 @@
 "1 attachment" = "1 attachment";
 "1 image" = "1 image";
 "1 member" = "1 member";
-"16 kbit/s, 60 ms audio per packet" = "16 kbit/s, 60 ms audio per packet";
-"40 kbit/s, 20 ms audio per packet" = "40 kbit/s, 20 ms audio per packet";
-"72 kbit/s, 10 ms audio per packet" = "72 kbit/s, 10 ms audio per packet";
+"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 40 ms audio per packet";
+"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 20 ms audio per packet";
+"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 20 ms audio per packet";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "A certificate identifies you to servers. Generate a new one or import your existing identity.";
 "A certificate is needed to connect to this server" = "A certificate is needed to connect to this server";
 "A certificate with the same name already exist." = "A certificate with the same name already exist.";
@@ -74,7 +74,6 @@
 "Create" = "Create";
 "Current Certificate" = "Current Certificate";
 "Current Channel" = "Current Channel";
-"Custom" = "Custom";
 "Delete" = "Delete";
 "Delete Certificate Chain" = "Delete Certificate Chain";
 "Delete Favourite" = "Delete Favourite";
@@ -277,7 +276,7 @@
 "Voice Activity" = "Voice Activity";
 "Voice Activity Help" = "Voice Activity Help";
 "Voice Isolation" = "Voice Isolation";
-"Voice Processing" = "Voice Processing";
+"Original Sound" = "Original Sound";
 "Website" = "Website";
 "Welcome" = "Welcome";
 "Welcome Message" = "Welcome Message";
@@ -291,7 +290,7 @@
 "You were banned" = "You were banned";
 "You were kicked" = "You were kicked";
 "Your certificate" = "Your certificate";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route.";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting.";
 "—" = "—";
 "Quick Connect" = "Quick Connect";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "Privacy Policy";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "Switch Server?";
+"Disconnect from the current server and connect to %@?" = "Disconnect from the current server and connect to %@?";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "Choose speaker, receiver, or Bluetooth audio device";
+"Toggle Mute" = "Toggle Mute";
+"Toggle Deafen" = "Toggle Deafen";
+"Hold Time" = "Hold Time";
+"%d ms" = "%d ms";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "Reply";
+"Replying to %@" = "Replying to %@";
+"Direct Message" = "Direct Message";
+"View Image" = "View Image";
+"Open Link" = "Open Link";
+"Send with Effect" = "Send with Effect";
+"Slam" = "Slam";
+"Gentle" = "Gentle";
+"Invisible Ink" = "Invisible Ink";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "Bluetooth Microphone";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio.";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs.";
+"Hardware Echo Cancellation: Active" = "Hardware Echo Cancellation: Active";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware Echo Cancellation: Inactive (headphones recommended)";
+"Hardware Echo Cancellation: Available on built-in speaker" = "Hardware Echo Cancellation: Available on built-in speaker";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)";

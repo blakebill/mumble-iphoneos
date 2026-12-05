@@ -9,6 +9,9 @@
 #import "MUServerTableViewCell.h"
 #import "MUApplicationDelegate.h"
 
+#import <AVFAudio/AVFAudio.h>
+#import <AVKit/AVKit.h>
+
 #import "MLClient.h"
 
 static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection *traits) {
@@ -57,11 +60,10 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 #pragma mark -
 #pragma mark MUChannelNavigationViewController
 
-@interface MUServerViewController () {
+@interface MUServerViewController () <AVRoutePickerViewDelegate> {
     MLServerModel                    *_serverModel;
     NSMutableArray                   *_modelItems;
     NSMutableDictionary              *_userIndexMap;
-    NSMutableDictionary              *_channelIndexMap;
     BOOL                             _pttState;
     BOOL                             _viewIsVisible;
     CGSize                           _lastPaneSize;
@@ -70,6 +72,20 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     UIButton                         *_talkButton;
     UIStackView                      *_muteControls;
     UIButton                         *_microphoneButton, *_speakerButton;
+    AVRoutePickerView                *_routePickerView;
+    UILongPressGestureRecognizer     *_speakerLongPressGesture;
+    BOOL                             _speakerShowingRoutePicker;
+    BOOL                             _routePickerPresentingSheet;
+    NSTimer                          *_routePickerWatchTimer;
+    id                               _routeChangeToken;
+    id                               _sceneActivateToken;
+    id                               _appActivateToken;
+    CFTimeInterval                   _routePickerPresentedAt;
+    __weak UIViewController          *_routePickerBaselinePresentedVC;
+    __weak UIViewController          *_routePickerObservedPresentedVC;
+    NSUInteger                       _routePickerBaselineWindowCount;
+    BOOL                             _routePickerSawExtraWindow;
+    BOOL                             _routePickerSawSceneDeactivate;
     UIVisualEffectView               *_voiceDock;
     UILabel                         *_voiceStatusLabel;
     UIView                          *_channelHeader;
@@ -85,10 +101,12 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 - (void)scheduleModelRefresh;
 - (BOOL)hasVisibleChannelPane;
 - (void)configureCell:(MUServerTableViewCell *)cell item:(MUChannelNavigationItem *)item;
+- (void)stopMonitoringRoutePickerDismissal;
 @end
 
 @implementation MUServerViewController
 @synthesize voiceControlsHostView = _voiceControlsHostView;
+@synthesize speakerShowingRoutePicker = _speakerShowingRoutePicker;
 
 #pragma mark -
 #pragma mark Initialization and lifecycle
@@ -102,6 +120,8 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 }
 
 - (void) dealloc {
+    [self stopMonitoringRoutePickerDismissal];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [_serverModel removeDelegate:self];
 }
 
@@ -157,9 +177,13 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     [super viewDidAppear:animated];
     _viewIsVisible = YES;
     [self layoutVoiceControls];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appDidEnterBackground:) name:UISceneWillDeactivateNotification object:self.view.window.windowScene];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(audioSettingsUpdated:) name:MLAudioDidRestartNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(audioSettingsUpdated:) name:MUAudioTransmissionModeDidChangeNotification object:nil];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:UISceneWillDeactivateNotification object:nil];
+    [center removeObserver:self name:MLAudioDidRestartNotification object:nil];
+    [center removeObserver:self name:MUAudioTransmissionModeDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(appDidEnterBackground:) name:UISceneWillDeactivateNotification object:self.view.window.windowScene];
+    [center addObserver:self selector:@selector(audioSettingsUpdated:) name:MLAudioDidRestartNotification object:nil];
+    [center addObserver:self selector:@selector(audioSettingsUpdated:) name:MUAudioTransmissionModeDidChangeNotification object:nil];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -328,7 +352,7 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
         configuration.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:symbolSize weight:UIImageSymbolWeightMedium];
         configuration.title = _voiceControlsAtSide ? nil : NSLocalizedString(@"Hold to speak", nil);
         configuration.imagePadding = _voiceControlsAtSide ? 0 : 10;
-        configuration.contentInsets = _voiceControlsAtSide ? NSDirectionalEdgeInsetsMake(10, 8, 10, 8) : NSDirectionalEdgeInsetsMake(16, 20, 16, 20);
+        configuration.contentInsets = _voiceControlsAtSide ? NSDirectionalEdgeInsetsMake(10, 8, 10, 8) : NSDirectionalEdgeInsetsMake(16, 16, 16, 16);
         configuration.titleLineBreakMode = NSLineBreakByWordWrapping;
         UIFont *titleFont = MUServerFont(UIFontTextStyleHeadline, NO, self.traitCollection);
         configuration.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *attributes) {
@@ -355,11 +379,16 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
             _speakerButton = [UIButton buttonWithType:UIButtonTypeSystem];
             _speakerButton.configuration = [self muteButtonConfigurationWithSymbol:@"speaker.wave.2.fill" muted:NO];
             [_speakerButton addTarget:self action:@selector(toggleSpeaker:) forControlEvents:UIControlEventTouchUpInside];
+            if (!_voiceControlsAtSide) {
+                [self configureCompactRoutePickerOnSpeakerButton];
+            }
         }
-        _muteControls = [[UIStackView alloc] initWithArrangedSubviews:_speakerButton ? @[_talkButton, _speakerButton] : @[_talkButton]];
+        NSMutableArray<UIView *> *controls = [NSMutableArray arrayWithObject:_talkButton];
+        if (_speakerButton) [controls addObject:_speakerButton];
+        _muteControls = [[UIStackView alloc] initWithArrangedSubviews:controls];
         _muteControls.axis = _voiceControlsAtSide ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
         _muteControls.alignment = UIStackViewAlignmentCenter;
-        _muteControls.spacing = 12;
+        _muteControls.spacing = _voiceControlsAtSide ? 12 : 8;
         [stack addArrangedSubview:_muteControls];
         [_talkButton.heightAnchor constraintGreaterThanOrEqualToConstant:(_voiceControlsAtSide || _voiceControlsInToolbar) ? 44 : 64].active = YES;
         if (_speakerButton) [NSLayoutConstraint activateConstraints:@[
@@ -370,11 +399,14 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
             [_talkButton.widthAnchor constraintEqualToConstant:44].active = YES;
             [_talkButton.heightAnchor constraintEqualToConstant:44].active = YES;
         }
-        [_talkButton addTarget:self action:@selector(talkOn:) forControlEvents:UIControlEventTouchDown];
+        [_talkButton addTarget:self action:@selector(talkOn:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
         [_talkButton addTarget:self action:@selector(talkOff:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     } else {
         _microphoneButton = [self floatingMuteButtonWithSymbol:@"mic.fill" action:@selector(toggleMicrophone:)];
         _speakerButton = [self floatingMuteButtonWithSymbol:@"speaker.wave.2.fill" action:@selector(toggleSpeaker:)];
+        if (!_voiceControlsAtSide && !_voiceControlsInToolbar) {
+            [self configureCompactRoutePickerOnSpeakerButton];
+        }
         _muteControls = [[UIStackView alloc] initWithArrangedSubviews:@[_microphoneButton, _speakerButton]];
         _muteControls.axis = _voiceControlsAtSide ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
         _muteControls.alignment = UIStackViewAlignmentCenter;
@@ -415,7 +447,7 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
             [_voiceDock.bottomAnchor constraintLessThanOrEqualToAnchor:host.safeAreaLayoutGuide.bottomAnchor constant:-12]
         ]];
     } else {
-        [_speakerButton.bottomAnchor constraintEqualToAnchor:host.keyboardLayoutGuide.topAnchor constant:-4].active = YES;
+        [_muteControls.bottomAnchor constraintEqualToAnchor:host.keyboardLayoutGuide.topAnchor constant:-4].active = YES;
         [_voiceDock.bottomAnchor constraintLessThanOrEqualToAnchor:host.keyboardLayoutGuide.topAnchor constant:-2].active = YES;
     }
     [NSLayoutConstraint activateConstraints:@[
@@ -439,10 +471,14 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 
 - (void)removeVoiceDock {
     if (!_voiceDock && _voiceControlsInToolbar) return;
-    if (_talkButton) [self talkOff:_talkButton];
+    [self cancelPushToTalk];
+    [self stopMonitoringRoutePickerDismissal];
     [_voiceDock removeFromSuperview];
+    _speakerShowingRoutePicker = NO;
+    _routePickerPresentingSheet = NO;
     _voiceDock = nil; _muteControls = nil; _talkButton = nil;
-    _microphoneButton = nil; _speakerButton = nil; _voiceStatusLabel = nil;
+    _microphoneButton = nil; _speakerButton = nil;
+    _routePickerView = nil; _speakerLongPressGesture = nil; _voiceStatusLabel = nil;
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -453,7 +489,10 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     UIEdgeInsets insets = self.tableView.contentInset; insets.bottom = 0;
     self.tableView.contentInset = insets;
     self.tableView.verticalScrollIndicatorInsets = UIEdgeInsetsZero;
-    [NSNotificationCenter.defaultCenter removeObserver:self];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:UISceneWillDeactivateNotification object:nil];
+    [center removeObserver:self name:MLAudioDidRestartNotification object:nil];
+    [center removeObserver:self name:MUAudioTransmissionModeDidChangeNotification object:nil];
 }
 
 - (void)audioSettingsUpdated:(NSNotification *)notification {
@@ -475,6 +514,18 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     // Use the same visibility/host checks as the normal layout pass.
     [self layoutVoiceControls];
     [self updateChannelSummary];
+}
+
+- (void)beginPushToTalk {
+    if (_talkButton) {
+        [self talkOn:_talkButton];
+        return;
+    }
+    MLUser *user = _serverModel.connectedUser;
+    if (!user || user.isSelfMuted || user.isMuted || user.isSuppressed || user.isSelfDeafened || user.isDeafened) return;
+    _pttState = YES;
+    [[MLAudio sharedAudio] setForceTransmit:YES];
+    [self reloadUser:user];
 }
 
 - (void)cancelPushToTalk {
@@ -508,11 +559,262 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     return _voiceControlBarItems;
 }
 
+static UIButton *MURoutePickerTriggerButton(UIView *root) {
+    for (UIView *subview in root.subviews) {
+        if ([subview isKindOfClass:[UIButton class]]) {
+            return (UIButton *)subview;
+        }
+        UIButton *nested = MURoutePickerTriggerButton(subview);
+        if (nested) {
+            return nested;
+        }
+    }
+    return nil;
+}
+
+static UIViewController *MUTopPresentedViewController(UIViewController *root) {
+    UIViewController *current = root;
+    while (current.presentedViewController) {
+        current = current.presentedViewController;
+    }
+    return current;
+}
+
+static NSUInteger MUVisibleSceneWindowCount(UIWindowScene *scene) {
+    NSUInteger count = 0;
+    for (UIWindow *win in scene.windows) {
+        if (!win.hidden && win.alpha > 0.01) {
+            count++;
+        }
+    }
+    return count;
+}
+
+- (BOOL)presentAudioRoutePicker {
+    if (!_routePickerView || !_routePickerView.window) return NO;
+    UIButton *trigger = MURoutePickerTriggerButton(_routePickerView);
+    if (!trigger) return NO;
+    [trigger sendActionsForControlEvents:UIControlEventTouchUpInside];
+    return YES;
+}
+
+- (void)stopMonitoringRoutePickerDismissal {
+    [_routePickerWatchTimer invalidate];
+    _routePickerWatchTimer = nil;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    if (_routeChangeToken) {
+        [center removeObserver:_routeChangeToken];
+        _routeChangeToken = nil;
+    }
+    if (_sceneActivateToken) {
+        [center removeObserver:_sceneActivateToken];
+        _sceneActivateToken = nil;
+    }
+    if (_appActivateToken) {
+        [center removeObserver:_appActivateToken];
+        _appActivateToken = nil;
+    }
+    _routePickerBaselinePresentedVC = nil;
+    _routePickerObservedPresentedVC = nil;
+    _routePickerSawExtraWindow = NO;
+    _routePickerSawSceneDeactivate = NO;
+}
+
+- (void)finishRoutePickerPresentation {
+    _routePickerPresentingSheet = NO;
+    [self stopMonitoringRoutePickerDismissal];
+    [self setSpeakerShowingRoutePicker:NO animated:YES];
+}
+
+- (void)startMonitoringRoutePickerDismissal {
+    [self stopMonitoringRoutePickerDismissal];
+    UIWindow *window = _speakerButton.window;
+    UIWindowScene *scene = window.windowScene;
+    _routePickerBaselinePresentedVC = MUTopPresentedViewController(window.rootViewController);
+    _routePickerBaselineWindowCount = MUVisibleSceneWindowCount(scene);
+    _routePickerPresentedAt = CACurrentMediaTime();
+
+    __weak MUServerViewController *weakSelf = self;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    _routeChangeToken = [center addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            MUServerViewController *controller = weakSelf;
+            if (controller && controller->_speakerShowingRoutePicker) {
+                [controller finishRoutePickerPresentation];
+            }
+        });
+    }];
+    _sceneActivateToken = [center addObserverForName:UISceneDidActivateNotification object:scene queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        MUServerViewController *controller = weakSelf;
+        if (controller && controller->_speakerShowingRoutePicker && (CACurrentMediaTime() - controller->_routePickerPresentedAt) >= 0.2) {
+            [controller finishRoutePickerPresentation];
+        }
+    }];
+    _appActivateToken = [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        MUServerViewController *controller = weakSelf;
+        if (controller && controller->_speakerShowingRoutePicker && (CACurrentMediaTime() - controller->_routePickerPresentedAt) >= 0.2) {
+            [controller finishRoutePickerPresentation];
+        }
+    }];
+    _routePickerWatchTimer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+        MUServerViewController *controller = weakSelf;
+        if (!controller || !controller->_speakerShowingRoutePicker) {
+            [timer invalidate];
+            return;
+        }
+        UIWindow *win = controller->_speakerButton.window;
+        if (!win) {
+            [controller finishRoutePickerPresentation];
+            return;
+        }
+        UIWindowScene *winScene = win.windowScene;
+        UIViewController *topVC = MUTopPresentedViewController(win.rootViewController);
+        NSUInteger visibleWindows = MUVisibleSceneWindowCount(winScene);
+        BOOL sceneInactive = winScene && winScene.activationState != UISceneActivationStateForegroundActive;
+
+        if (topVC && topVC != controller->_routePickerBaselinePresentedVC && !topVC.isBeingDismissed) {
+            controller->_routePickerObservedPresentedVC = topVC;
+        }
+        if (visibleWindows > controller->_routePickerBaselineWindowCount) {
+            controller->_routePickerSawExtraWindow = YES;
+        }
+        if (sceneInactive) {
+            controller->_routePickerSawSceneDeactivate = YES;
+        }
+
+        CFTimeInterval elapsed = CACurrentMediaTime() - controller->_routePickerPresentedAt;
+        if (elapsed < 0.25) {
+            return;
+        }
+        if (controller->_routePickerObservedPresentedVC != nil) {
+            UIViewController *observed = controller->_routePickerObservedPresentedVC;
+            if (!observed || observed.isBeingDismissed || !observed.presentingViewController || topVC == controller->_routePickerBaselinePresentedVC) {
+                [controller finishRoutePickerPresentation];
+                return;
+            }
+        }
+        if (controller->_routePickerSawExtraWindow && visibleWindows <= controller->_routePickerBaselineWindowCount) {
+            [controller finishRoutePickerPresentation];
+            return;
+        }
+        if (controller->_routePickerSawSceneDeactivate && !sceneInactive) {
+            [controller finishRoutePickerPresentation];
+            return;
+        }
+        BOOL anyModalActive = controller->_routePickerPresentingSheet || (topVC != controller->_routePickerBaselinePresentedVC) || (visibleWindows > controller->_routePickerBaselineWindowCount) || sceneInactive;
+        if (!anyModalActive && elapsed >= 1.8) {
+            [controller finishRoutePickerPresentation];
+        }
+    }];
+}
+
+- (void)setSpeakerShowingRoutePicker:(BOOL)showing animated:(BOOL)animated {
+    if (!_speakerButton || !_routePickerView) {
+        _speakerShowingRoutePicker = NO;
+        [self stopMonitoringRoutePickerDismissal];
+        return;
+    }
+    if (!showing) {
+        _routePickerPresentingSheet = NO;
+        [self stopMonitoringRoutePickerDismissal];
+    }
+    if (_speakerShowingRoutePicker == showing) {
+        return;
+    }
+    _speakerShowingRoutePicker = showing;
+    void (^applyState)(void) = ^{
+        [self updateMuteControls];
+    };
+    if (animated && _speakerButton.window) {
+        [UIView transitionWithView:_speakerButton
+                          duration:0.22
+                           options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                        animations:applyState
+                        completion:nil];
+        _speakerButton.transform = CGAffineTransformMakeScale(0.92, 0.92);
+        [UIView animateWithDuration:0.32
+                              delay:0
+             usingSpringWithDamping:0.62
+              initialSpringVelocity:0.8
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+            self->_speakerButton.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    } else {
+        applyState();
+    }
+}
+
+- (void)handleSpeakerLongPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateBegan) return;
+    [_speakerButton cancelTrackingWithEvent:nil];
+    _speakerButton.highlighted = NO;
+    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [feedback impactOccurred];
+    [self setSpeakerShowingRoutePicker:YES animated:YES];
+    [self startMonitoringRoutePickerDismissal];
+    if (![self presentAudioRoutePicker]) {
+        [self finishRoutePickerPresentation];
+    }
+}
+
+- (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView {
+    _routePickerPresentingSheet = YES;
+}
+
+- (void)routePickerViewDidEndPresentingRoutes:(AVRoutePickerView *)routePickerView {
+    _routePickerPresentingSheet = NO;
+    if ((CACurrentMediaTime() - _routePickerPresentedAt) >= 0.2) {
+        [self finishRoutePickerPresentation];
+    }
+}
+
+- (void)configureCompactRoutePickerOnSpeakerButton {
+    if (!_speakerButton) return;
+    _speakerShowingRoutePicker = NO;
+    _routePickerPresentingSheet = NO;
+    _routePickerView = [[AVRoutePickerView alloc] initWithFrame:CGRectZero];
+    _routePickerView.translatesAutoresizingMaskIntoConstraints = NO;
+    _routePickerView.prioritizesVideoDevices = NO;
+    _routePickerView.delegate = self;
+    _routePickerView.userInteractionEnabled = NO;
+    _routePickerView.tintColor = UIColor.clearColor;
+    _routePickerView.activeTintColor = UIColor.clearColor;
+    _routePickerView.backgroundColor = UIColor.clearColor;
+    _routePickerView.alpha = 0.015;
+    _routePickerView.accessibilityLabel = NSLocalizedString(@"Audio Output", nil);
+    _routePickerView.accessibilityHint = NSLocalizedString(@"Choose speaker, receiver, or Bluetooth audio device", nil);
+    _routePickerView.isAccessibilityElement = NO;
+    _routePickerView.accessibilityElementsHidden = YES;
+    [_speakerButton addSubview:_routePickerView];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [_routePickerView.centerXAnchor constraintEqualToAnchor:_speakerButton.centerXAnchor],
+        [_routePickerView.centerYAnchor constraintEqualToAnchor:_speakerButton.centerYAnchor],
+        [_routePickerView.widthAnchor constraintEqualToConstant:40],
+        [_routePickerView.heightAnchor constraintEqualToConstant:40]
+    ]];
+
+    _speakerLongPressGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSpeakerLongPress:)];
+    _speakerLongPressGesture.minimumPressDuration = 0.5;
+    _speakerLongPressGesture.delaysTouchesBegan = NO;
+    _speakerLongPressGesture.cancelsTouchesInView = YES;
+    [_speakerButton addGestureRecognizer:_speakerLongPressGesture];
+
+    _speakerButton.accessibilityHint = NSLocalizedString(@"Choose speaker, receiver, or Bluetooth audio device", nil);
+    __weak MUServerViewController *weakSelf = self;
+    _speakerButton.accessibilityCustomActions = @[
+        [[UIAccessibilityCustomAction alloc] initWithName:NSLocalizedString(@"Audio Output", nil) actionHandler:^BOOL(UIAccessibilityCustomAction *customAction) {
+            return [weakSelf presentAudioRoutePicker];
+        }]
+    ];
+}
+
 - (UIButton *)floatingMuteButtonWithSymbol:(NSString *)symbol action:(SEL)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.configuration = [self muteButtonConfigurationWithSymbol:symbol muted:NO];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    NSLayoutConstraint *preferredWidth = [button.widthAnchor constraintEqualToConstant:_voiceControlsAtSide ? 44 : 96];
+    NSLayoutConstraint *preferredWidth = [button.widthAnchor constraintEqualToConstant:_voiceControlsAtSide ? 44 : 84];
     preferredWidth.priority = _voiceControlsAtSide ? UILayoutPriorityRequired : UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
         preferredWidth,
@@ -545,17 +847,23 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     BOOL microphoneMuted = user.isSelfMuted || user.isMuted || user.isSuppressed;
     BOOL speakerMuted = user.isSelfDeafened || user.isDeafened;
     _microphoneButton.enabled = user && !user.isMuted && !user.isSuppressed;
-    _speakerButton.enabled = user && !user.isDeafened;
+    _speakerButton.enabled = _speakerShowingRoutePicker || (user && !user.isDeafened);
     _microphoneButton.selected = microphoneMuted;
-    _speakerButton.selected = speakerMuted;
+    _speakerButton.selected = !_speakerShowingRoutePicker && speakerMuted;
     if (_microphoneButton) _microphoneButton.configuration = [self muteButtonConfigurationWithSymbol:microphoneMuted ? @"mic.slash.fill" : @"mic.fill" muted:microphoneMuted];
-    if (_speakerButton) _speakerButton.configuration = [self muteButtonConfigurationWithSymbol:speakerMuted ? @"speaker.slash.fill" : @"speaker.wave.2.fill" muted:speakerMuted];
+    if (_speakerButton) {
+        if (_speakerShowingRoutePicker && _routePickerView) {
+            _speakerButton.configuration = [self muteButtonConfigurationWithSymbol:@"airplayaudio" muted:NO];
+        } else {
+            _speakerButton.configuration = [self muteButtonConfigurationWithSymbol:speakerMuted ? @"speaker.slash.fill" : @"speaker.wave.2.fill" muted:speakerMuted];
+        }
+    }
     _microphoneButton.accessibilityLabel = microphoneMuted ? NSLocalizedString(@"Unmute Microphone", nil) : NSLocalizedString(@"Mute Microphone", nil);
-    _speakerButton.accessibilityLabel = speakerMuted ? NSLocalizedString(@"Unmute Speaker", nil) : NSLocalizedString(@"Mute Speaker", nil);
+    _speakerButton.accessibilityLabel = _speakerShowingRoutePicker ? NSLocalizedString(@"Audio Output", nil) : (speakerMuted ? NSLocalizedString(@"Unmute Speaker", nil) : NSLocalizedString(@"Mute Speaker", nil));
     _microphoneButton.accessibilityValue = microphoneMuted ? NSLocalizedString(@"Muted", nil) : NSLocalizedString(@"On", nil);
-    _speakerButton.accessibilityValue = speakerMuted ? NSLocalizedString(@"Muted", nil) : NSLocalizedString(@"On", nil);
+    _speakerButton.accessibilityValue = _speakerShowingRoutePicker ? nil : (speakerMuted ? NSLocalizedString(@"Muted", nil) : NSLocalizedString(@"On", nil));
     _talkButton.enabled = user && !microphoneMuted && !speakerMuted;
-    if (_talkButton && !_talkButton.enabled && _pttState) [self talkOff:_talkButton];
+    if (_pttState && (!user || microphoneMuted || speakerMuted)) [self cancelPushToTalk];
     if (_voiceControlBarItems) {
         UIBarButtonItem *microphone = _voiceControlBarItems[0], *speaker = _voiceControlBarItems[1];
         microphone.title = microphoneMuted ? NSLocalizedString(@"Unmute Microphone", nil) : NSLocalizedString(@"Mute Microphone", nil);
@@ -581,6 +889,10 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 }
 
 - (void)toggleSpeaker:(id)sender {
+    if (_speakerShowingRoutePicker) {
+        [self finishRoutePickerPresentation];
+        return;
+    }
     MLUser *user = _serverModel.connectedUser;
     if (!user || user.isDeafened) return;
     if (user.isSelfDeafened) {
@@ -591,15 +903,8 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 }
 
 - (NSInteger) indexForUser:(MLUser *)user {
-    NSNumber *number = [_userIndexMap objectForKey:[NSNumber numberWithInteger:[user session]]];
-    if (number) {
-        return [number integerValue];
-    }
-    return NSNotFound;
-}
-
-- (NSInteger) indexForChannel:(MLChannel *)channel {
-    NSNumber *number = [_channelIndexMap objectForKey:[NSNumber numberWithInteger:[channel channelId]]];
+    if (!user) return NSNotFound;
+    NSNumber *number = [_userIndexMap objectForKey:@(user.session)];
     if (number) {
         return [number integerValue];
     }
@@ -610,9 +915,9 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     if (user == _serverModel.connectedUser) [self updateMuteControls];
     if (![self hasVisibleChannelPane]) return;
     NSInteger userIndex = [self indexForUser:user];
-    if (userIndex != NSNotFound) {
+    if (userIndex != NSNotFound && (NSUInteger)userIndex < _modelItems.count) {
         MUServerTableViewCell *cell = (id)[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:userIndex inSection:0]];
-        if (cell) [self configureCell:cell item:_modelItems[userIndex]];
+        if ([cell isKindOfClass:MUServerTableViewCell.class]) [self configureCell:cell item:_modelItems[(NSUInteger)userIndex]];
     }
 }
 
@@ -642,20 +947,13 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 - (void) rebuildModelArrayFromChannel:(MLChannel *)channel {
     _maximumIndent = 0;
     _modelItems = [[NSMutableArray alloc] init];
-
     _userIndexMap = [[NSMutableDictionary alloc] init];
-
-    _channelIndexMap = [[NSMutableDictionary alloc] init];
-
-    [self addChannelTreeToModel:channel indentLevel:0];
+    if (channel) [self addChannelTreeToModel:channel indentLevel:0];
     [self updateChannelSummary];
 }
 
-
-
 - (void) addChannelTreeToModel:(MLChannel *)channel indentLevel:(NSInteger)indentLevel {
     _maximumIndent = MAX(_maximumIndent, indentLevel + (channel.users.count ? 1 : 0));
-    [_channelIndexMap setObject:[NSNumber numberWithUnsignedInteger:[_modelItems count]] forKey:[NSNumber numberWithInteger:[channel channelId]]];
     [_modelItems addObject:[MUChannelNavigationItem navigationItemWithObject:channel indentLevel:indentLevel]];
 
     for (MLUser *user in [channel users]) {
@@ -790,12 +1088,13 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 #pragma mark - Table view delegate
 
 - (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    MUChannelNavigationItem *navItem = [_modelItems objectAtIndex:[indexPath row]];
-    id object = [navItem object];
-    if ([object class] == [MLChannel class]) {
-        [_serverModel joinChannel:object];
+    if ((NSUInteger)indexPath.row < _modelItems.count) {
+        MUChannelNavigationItem *navItem = _modelItems[(NSUInteger)indexPath.row];
+        id object = [navItem object];
+        if ([object isKindOfClass:[MLChannel class]]) {
+            [_serverModel joinChannel:object];
+        }
     }
-
     [self.tableView deselectRowAtIndexPath:indexPath animated:YES];
 }
 
@@ -809,9 +1108,6 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 
 - (void) serverModel:(MLServerModel *)model userJoined:(MLUser *)user {
     [self scheduleModelRefresh];
-}
-
-- (void) serverModel:(MLServerModel *)model userDisconnected:(MLUser *)user {
 }
 
 - (void) serverModel:(MLServerModel *)model userLeft:(MLUser *)user {
@@ -854,58 +1150,12 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
     [self scheduleModelRefresh];
 }
 
-- (void) serverModel:(MLServerModel *)model userSelfMuted:(MLUser *)user {
-}
-
-- (void) serverModel:(MLServerModel *)model userRemovedSelfMute:(MLUser *)user {
-}
-
-- (void) serverModel:(MLServerModel *)model userSelfMutedAndDeafened:(MLUser *)user {
-}
-
-- (void) serverModel:(MLServerModel *)model userRemovedSelfMuteAndDeafen:(MLUser *)user {
-}
-
 - (void) serverModel:(MLServerModel *)model userSelfMuteDeafenStateChanged:(MLUser *)user {
     [self reloadUser:user];
 }
 
-// --
-
-- (void) serverModel:(MLServerModel *)model userMutedAndDeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUnmutedAndUndeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userMuted:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUnmuted:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userDeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUndeafened:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userSuppressed:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userUnsuppressed:(MLUser *)user byUser:(MLUser *)actor {
-    [self reloadUser:user];
-}
-
 - (void) serverModel:(MLServerModel *)model userMuteStateChanged:(MLUser *)user {
-   [self reloadUser:user];
+    [self reloadUser:user];
 }
 
 - (void) serverModel:(MLServerModel *)model userAuthenticatedStateChanged:(MLUser *)user {
@@ -937,7 +1187,7 @@ static UIFont *MUServerFont(UIFontTextStyle style, BOOL bold, UITraitCollection 
 #pragma mark - Background notification
 
 - (void)appDidEnterBackground:(NSNotification *)notification {
-    if (_talkButton) [self talkOff:_talkButton];
+    [self cancelPushToTalk];
 }
 
 @end

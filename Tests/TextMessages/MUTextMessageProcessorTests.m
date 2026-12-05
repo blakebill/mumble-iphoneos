@@ -20,6 +20,8 @@ int main(void) {
         NSString *url = @"http://www.example.com/%20a%20lot%20of%20spaces";
         Check(url, [NSString stringWithFormat:@"<p><a href=\"%@\">%@</a></p>", url, url]);
         Check(@"<script>alert('message')</script>", @"<p>&lt;script&gt;alert('message')&lt;/script&gt;</p>");
+        Check(@"<https://example.com/?a=1&b=2>", @"<p>&lt;<a href=\"https://example.com/?a=1&amp;b=2\">https://example.com/?a=1&amp;b=2</a>&gt;</p>");
+        Check(@"Line 1 & Line 2\nLine 3", @"<p>Line 1 &amp; Line 2<br/>Line 3</p>");
         Check(@"", @"<p></p>");
         puts("PASS message links, punctuation, multiple links, percent encoding, HTML tags and empty messages");
     }

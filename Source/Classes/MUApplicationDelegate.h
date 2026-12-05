@@ -9,6 +9,7 @@ FOUNDATION_EXPORT NSNotificationName const MUAudioTransmissionModeDidChangeNotif
 + (void) incrementApplicationBadgeCount;
 - (void) reloadPreferences;
 - (void)setAudioTransmitMethod:(NSString *)method;
+- (void)requestNotificationAuthorizationIfNeeded;
 - (void) installUserInterfaceInWindow:(UIWindow *)window;
 - (BOOL) openMumbleURL:(NSURL *)url;
 - (void) sceneWillResignActive;

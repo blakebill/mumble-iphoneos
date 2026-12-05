@@ -23,7 +23,15 @@ info['CFBundleIdentifier'] = bundle
 info['CFBundleDisplayName'] = 'Mumble UI Tests'
 info.pop('CFBundleURLTypes', None)
 path.write_bytes(plistlib.dumps(info))
+appex_plist = Path(destination) / 'PlugIns' / 'MumbleWidgets.appex' / 'Info.plist'
+if appex_plist.exists():
+    appex_info = plistlib.loads(appex_plist.read_bytes())
+    appex_info['CFBundleIdentifier'] = f'{bundle}.widgets'
+    appex_plist.write_bytes(plistlib.dumps(appex_info))
 PY
+if [[ -d "$validation_dir/Mumble.app/PlugIns/MumbleWidgets.appex" ]]; then
+    codesign --force --sign - "$validation_dir/Mumble.app/PlugIns/MumbleWidgets.appex" >/dev/null 2>&1 || true
+fi
 xcrun simctl terminate "$validation_device" "$validation_bundle" >/dev/null 2>&1 || true
 xcrun simctl install "$validation_device" "$validation_dir/Mumble.app"
 container_path="$(xcrun simctl get_app_container "$validation_device" "$validation_bundle" data)"

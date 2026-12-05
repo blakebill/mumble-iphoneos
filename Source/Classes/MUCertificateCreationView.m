@@ -6,7 +6,6 @@
 #import "MUCertificateCreationView.h"
 #import "MUCertificateCreationProgressView.h"
 #import "MUCertificateController.h"
-#import "MUImage.h"
 
 #import "MLClient.h"
 
@@ -41,8 +40,6 @@ static void ShowAlertDialog(UIViewController *presenter, NSString *title, NSStri
 
 - (id) init {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        self.preferredContentSize = CGSizeMake(320, 480);
-
         NSString *name = NSLocalizedString(@"Name", nil);
         NSString *defaultName = NSLocalizedString(@"Mumble User", nil);
         NSString *email = NSLocalizedString(@"Email", nil);
@@ -123,7 +120,6 @@ static void ShowAlertDialog(UIViewController *presenter, NSString *title, NSStri
 
 - (void) viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 #pragma mark -
@@ -233,6 +229,7 @@ static void ShowAlertDialog(UIViewController *presenter, NSString *title, NSStri
                 id identity = [pkcsDict objectForKey:(__bridge id)kSecImportItemIdentity];
                 NSDictionary *op = [NSDictionary dictionaryWithObjectsAndKeys:
                                     identity, (__bridge id)kSecValueRef,
+                                    (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, (__bridge id)kSecAttrAccessible,
                                     (__bridge id)kCFBooleanTrue, (__bridge id)kSecReturnPersistentRef, nil];
                 CFTypeRef persistentResult = NULL;
                 err = SecItemAdd((__bridge CFDictionaryRef)op, &persistentResult);

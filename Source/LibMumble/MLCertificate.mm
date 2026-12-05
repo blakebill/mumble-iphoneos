@@ -1,6 +1,9 @@
 #import "MLInternal.hpp"
 #include <mumble/Cert.hpp>
+#include <openssl/bn.h>
+#include <openssl/core_names.h>
 #include <openssl/evp.h>
+#include <openssl/param_build.h>
 #include <openssl/pkcs12.h>
 #include <openssl/provider.h>
 #include <openssl/rand.h>
@@ -8,6 +11,45 @@
 
 NSString *MLCertificateItemCommonName = @"CN";
 NSString *MLCertificateItemOrganization = @"O";
+
+EVP_PKEY *MLCreatePrivateKeyFromData(NSData *data) {
+    if (!data.length) return nullptr;
+    auto bytes = static_cast<const unsigned char *>(data.bytes);
+    EVP_PKEY *parsed = d2i_AutoPrivateKey(nullptr, &bytes, (long)data.length);
+    if (parsed) return parsed;
+
+    // Security.framework exports EC private keys in ANSI X9.63 format (0x04 || X || Y || K).
+    const char *groupName = nullptr;
+    size_t pubLen = 0, privLen = 0;
+    if (data.length == 97 && static_cast<const unsigned char *>(data.bytes)[0] == 0x04) {
+        groupName = "prime256v1"; pubLen = 65; privLen = 32;
+    } else if (data.length == 145 && static_cast<const unsigned char *>(data.bytes)[0] == 0x04) {
+        groupName = "secp384r1"; pubLen = 97; privLen = 48;
+    } else if (data.length == 199 && static_cast<const unsigned char *>(data.bytes)[0] == 0x04) {
+        groupName = "secp521r1"; pubLen = 133; privLen = 66;
+    }
+    if (!groupName) return nullptr;
+
+    const unsigned char *raw = static_cast<const unsigned char *>(data.bytes);
+    BIGNUM *privBN = BN_bin2bn(raw + pubLen, (int)privLen, nullptr);
+    OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+    OSSL_PARAM *params = nullptr;
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr);
+    EVP_PKEY *ecKey = nullptr;
+    if (privBN && bld && ctx &&
+        OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, groupName, 0) &&
+        OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, raw, pubLen) &&
+        OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, privBN) &&
+        (params = OSSL_PARAM_BLD_to_param(bld)) != nullptr &&
+        EVP_PKEY_fromdata_init(ctx) > 0) {
+        EVP_PKEY_fromdata(ctx, &ecKey, EVP_PKEY_KEYPAIR, params);
+    }
+    OSSL_PARAM_free(params);
+    OSSL_PARAM_BLD_free(bld);
+    EVP_PKEY_CTX_free(ctx);
+    BN_clear_free(privBN);
+    return ecKey;
+}
 
 static NSData *MLDERCertificate(X509 *certificate) {
     if (!certificate) return nil;
@@ -26,8 +68,7 @@ static NSData *MLDERKey(EVP_PKEY *key) {
     return i2d_PrivateKey(key, &bytes) == size ? data : nil;
 }
 static EVP_PKEY *MLReadKey(NSData *data) {
-    auto bytes = static_cast<const unsigned char *>(data.bytes);
-    return data.length ? d2i_AutoPrivateKey(nullptr, &bytes, (long)data.length) : nullptr;
+    return MLCreatePrivateKeyFromData(data);
 }
 
 @implementation MLCertificate {
@@ -145,6 +186,7 @@ static EVP_PKEY *MLReadKey(NSData *data) {
 - (NSData *)privateKey { return _privateKey; }
 - (NSData *)digest { return [self digestOfKind:@"sha1"]; }
 - (NSData *)digestOfKind:(NSString *)kind {
+    if (!kind.length || !_certificate.length) return nil;
     const EVP_MD *algorithm = EVP_get_digestbyname(kind.UTF8String);
     if (!algorithm) return nil;
     unsigned char digest[EVP_MAX_MD_SIZE]; unsigned int size=0;
@@ -160,24 +202,37 @@ static EVP_PKEY *MLReadKey(NSData *data) {
 }
 - (NSDate *)notBefore {
     mumble::Cert certificate(MLBytes(_certificate));
+    if (!certificate) return nil;
     return [NSDate dateWithTimeIntervalSince1970:std::chrono::duration<double>(certificate.since().time_since_epoch()).count()];
 }
 - (NSDate *)notAfter {
     mumble::Cert certificate(MLBytes(_certificate));
+    if (!certificate) return nil;
     return [NSDate dateWithTimeIntervalSince1970:std::chrono::duration<double>(certificate.until().time_since_epoch()).count()];
 }
-- (BOOL)isValidOnDate:(NSDate *)date { return [date compare:self.notBefore] != NSOrderedAscending && [date compare:self.notAfter] != NSOrderedDescending; }
+- (BOOL)isValidOnDate:(NSDate *)date {
+    NSDate *before = self.notBefore, *after = self.notAfter;
+    if (!date || !before || !after) return NO;
+    return [date compare:before] != NSOrderedAscending && [date compare:after] != NSOrderedDescending;
+}
 - (BOOL)isSignedBy:(MLCertificate *)parent {
     mumble::Cert child(MLBytes(_certificate)), issuer(MLBytes(parent.certificate));
     auto key = issuer.publicKey();
-    return child && issuer && key && X509_verify(static_cast<X509 *>(child.handle()), static_cast<EVP_PKEY *>(key.handle())) == 1;
+    return child && issuer && key &&
+        X509_NAME_cmp(X509_get_issuer_name(static_cast<X509 *>(child.handle())),
+                      X509_get_subject_name(static_cast<X509 *>(issuer.handle()))) == 0 &&
+        X509_verify(static_cast<X509 *>(child.handle()), static_cast<EVP_PKEY *>(key.handle())) == 1;
 }
 - (NSString *)subjectItem:(NSString *)item {
-    mumble::Cert certificate(MLBytes(_certificate)); auto attrs = certificate.subjectAttributes();
+    if (!item.length || !_certificate.length) return nil;
+    mumble::Cert certificate(MLBytes(_certificate)); if (!certificate) return nil;
+    auto attrs = certificate.subjectAttributes();
     auto found = attrs.find(MLUTF8(item)); return found != attrs.end() ? MLString(found->second) : nil;
 }
 - (NSString *)issuerItem:(NSString *)item {
-    mumble::Cert certificate(MLBytes(_certificate)); auto attrs = certificate.issuerAttributes();
+    if (!item.length || !_certificate.length) return nil;
+    mumble::Cert certificate(MLBytes(_certificate)); if (!certificate) return nil;
+    auto attrs = certificate.issuerAttributes();
     auto found = attrs.find(MLUTF8(item)); return found != attrs.end() ? MLString(found->second) : nil;
 }
 - (NSString *)commonName { return [self subjectItem:@"CN"]; }
@@ -185,6 +240,7 @@ static EVP_PKEY *MLReadKey(NSData *data) {
 - (NSString *)issuerName { return [self issuerItem:@"CN"] ?: @""; }
 - (NSString *)emailAddress {
     mumble::Cert certificate(MLBytes(_certificate));
+    if (!certificate) return nil;
     GENERAL_NAMES *names = static_cast<GENERAL_NAMES *>(X509_get_ext_d2i(static_cast<X509 *>(certificate.handle()), NID_subject_alt_name, nullptr, nullptr));
     NSString *result = nil;
     for (int i=0; i<sk_GENERAL_NAME_num(names); ++i) {

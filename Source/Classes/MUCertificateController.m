@@ -65,27 +65,25 @@ NSNotificationName const MUCertificatesDidChangeNotification = @"MUCertificatesD
     return cert;
 }
 
-// Converts a hex string into a user-readable fingerprint.
-+ (NSString *) fingerprintFromHexString:(NSString *)hexDigest {
-    NSMutableString *fingerprint = [NSMutableString string];
-    for (int i = 0; i < [hexDigest length]; i++) {
-        if ((i % 2) == 0 && i > 0 && i < hexDigest.length-1) {
-            [fingerprint appendString:@":"];
-        }
-        [fingerprint appendFormat:@"%C", [hexDigest characterAtIndex:i]];
-    }
-    return fingerprint;
-}
-
 // Delete the certificate referenced by the persistent reference persistentRef.
-// todo(mkrautz): Don't leak OSStatus.
 + (OSStatus) deleteCertificateWithPersistentRef:(NSData *)persistentRef {
-    // This goes against what the documentation says for this function, but Apple has stated that
-    // this is the intended way to delete via a persistent ref through a rdar.
+    if (!persistentRef.length) return errSecParam;
     NSDictionary *op = [NSDictionary dictionaryWithObjectsAndKeys:
                         persistentRef, (__bridge id)kSecValuePersistentRef,
                         nil];
-    return SecItemDelete((__bridge CFDictionaryRef)op);
+    OSStatus status = SecItemDelete((__bridge CFDictionaryRef)op);
+    if (status == errSecSuccess) {
+        NSData *defaultRef = [[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultCertificate"];
+        if ([defaultRef isEqualToData:persistentRef]) {
+            NSArray *remaining = [self persistentRefsForIdentities];
+            if (remaining.count > 0) {
+                [[NSUserDefaults standardUserDefaults] setObject:remaining.firstObject forKey:@"DefaultCertificate"];
+            } else {
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"DefaultCertificate"];
+            }
+        }
+    }
+    return status;
 }
 
 // Returns the certificate set as the default or 'active' certificate.

@@ -1,7 +1,9 @@
 #import <Network/Network.h>
+#import <Security/Security.h>
 #import "MLInternal.hpp"
 #include "MLVoiceCrypt.hpp"
 #include "MLTransportTiming.hpp"
+#include "MLHappyEyeballs.hpp"
 #include <mumble/Connection.hpp>
 #include <mumble/Lib.hpp>
 #include <mumble/PacketDataStream.hpp>
@@ -24,12 +26,14 @@ struct MLVoiceFrame { Buf data; uint64_t sequence; bool terminator; };
 struct MLVoiceActivity { MLTalkState state=MLTalkStatePassive; bool hasAudio=false, terminator=false; };
 struct MLNetworkState {
     std::atomic_bool halt{false};
+    std::atomic_bool probeUDP{false};
     std::mutex mutex;
     int socket=-1;
     std::deque<Buf> outgoing;
     std::deque<MLVoiceFrame> voice;
     std::unordered_map<NSUInteger,MLVoiceActivity> pendingVoiceActivity;
     bool voiceActivityScheduled=false;
+    NSUInteger port=0;
     NSData *__strong expectedCertificate=nil;
     int wakeReader=-1, wakeWriter=-1;
     MLNetworkState() {
@@ -54,33 +58,91 @@ struct MLNetworkState {
 static NSError *MLNetworkError(NSString *text, NSInteger code) {
     return [NSError errorWithDomain:@"Mumble.LibMumble" code:code userInfo:@{NSLocalizedDescriptionKey:text ?: @"Connection failed"}];
 }
-static bool MLWait(int fd, short events, MLNetworkState &state, int milliseconds) {
-    const auto deadline=MLClock::now()+std::chrono::milliseconds(milliseconds);
-    while (!state.halt && MLClock::now()<deadline) {
-        pollfd target{fd,events,0}; int result=poll(&target,1,100);
-        if (result>0) return !(target.revents & (POLLERR|POLLNVAL)) && (target.revents & events);
-        if (result<0 && errno!=EINTR) return false;
+struct MLDNSLookupState {
+    std::mutex mutex;
+    bool done = false;
+    std::vector<MLResolvedAddress> addresses;
+};
+
+static NSString *MLNormalizeHostString(NSString *hostname) {
+    NSString *trimmed = [hostname stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"] && trimmed.length > 2) {
+        trimmed = [trimmed substringWithRange:NSMakeRange(1, trimmed.length - 2)];
     }
-    return false;
+    return trimmed;
 }
-static int MLConnect(NSString *hostname, NSUInteger port, MLNetworkState &state, sockaddr_storage &remote, socklen_t &length) {
-    addrinfo hints{}; hints.ai_socktype=SOCK_STREAM; hints.ai_family=AF_UNSPEC;
-    addrinfo *addresses=nullptr; std::string service=std::to_string(port);
-    if (getaddrinfo(hostname.UTF8String,service.c_str(),&hints,&addresses)) return -1;
-    int connected=-1;
-    for (auto address=addresses; address && !state.halt; address=address->ai_next) {
-        int fd=socket(address->ai_family,SOCK_STREAM,IPPROTO_TCP); if (fd<0) continue;
-        int one=1; setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
-        fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK);
-        { std::lock_guard guard(state.mutex); if (state.halt) { close(fd); break; } state.socket=fd; }
-        int result=connect(fd,address->ai_addr,(socklen_t)address->ai_addrlen);
-        bool ok=result==0 || (errno==EINPROGRESS && MLWait(fd,POLLOUT,state,8000));
-        int error=0; socklen_t errorSize=sizeof(error);
-        ok=ok && getsockopt(fd,SOL_SOCKET,SO_ERROR,&error,&errorSize)==0 && error==0;
-        if (ok && !state.halt) { memcpy(&remote,address->ai_addr,address->ai_addrlen); length=(socklen_t)address->ai_addrlen; connected=fd; break; }
-        { std::lock_guard guard(state.mutex); state.socket=-1; close(fd); }
+
+static std::vector<MLResolvedAddress> MLResolveAddresses(NSString *hostname, NSUInteger port, const std::shared_ptr<MLNetworkState> &state, int timeoutMs = 8000) {
+    NSString *cleanHost = MLNormalizeHostString(hostname);
+    if (!cleanHost.length || state->halt) return {};
+    std::string host = cleanHost.UTF8String ?: "";
+    std::string service = std::to_string(port);
+    if (host.empty()) return {};
+
+    auto lookup = std::make_shared<MLDNSLookupState>();
+    std::weak_ptr<MLNetworkState> weakState = state;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        addrinfo hints{};
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_family = AF_UNSPEC;
+        addrinfo *addresses = nullptr;
+        std::vector<MLResolvedAddress> resolved;
+        if (getaddrinfo(host.c_str(), service.c_str(), &hints, &addresses) == 0 && addresses) {
+            for (auto *address = addresses; address; address = address->ai_next) {
+                if ((address->ai_family == AF_INET || address->ai_family == AF_INET6) &&
+                    address->ai_addr && address->ai_addrlen <= sizeof(sockaddr_storage)) {
+                    MLResolvedAddress item;
+                    memcpy(&item.addr, address->ai_addr, address->ai_addrlen);
+                    item.length = (socklen_t)address->ai_addrlen;
+                    item.family = address->ai_family;
+                    resolved.push_back(item);
+                }
+            }
+            freeaddrinfo(addresses);
+        }
+        {
+            std::lock_guard guard(lookup->mutex);
+            lookup->addresses = std::move(resolved);
+            lookup->done = true;
+        }
+        if (auto owner = weakState.lock()) {
+            owner->wake();
+        }
+    });
+
+    const auto deadline = MLClock::now() + std::chrono::milliseconds(timeoutMs);
+    while (!state->halt) {
+        {
+            std::lock_guard guard(lookup->mutex);
+            if (lookup->done) return std::move(lookup->addresses);
+        }
+        auto now = MLClock::now();
+        if (now >= deadline) break;
+        int remaining = (int)std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+        if (state->wakeReader >= 0) {
+            pollfd target{state->wakeReader, POLLIN, 0};
+            int ready = poll(&target, 1, remaining);
+            if (ready > 0 && (target.revents & POLLIN)) state->drainWake();
+            else if (ready < 0 && errno != EINTR) break;
+        } else {
+            poll(nullptr, 0, std::min(remaining, 20));
+        }
     }
-    freeaddrinfo(addresses); return connected;
+    return {};
+}
+
+static int MLConnect(NSString *hostname, NSUInteger port, const std::shared_ptr<MLNetworkState> &state, sockaddr_storage &remote, socklen_t &length) {
+    auto addresses = MLResolveAddresses(hostname, port, state);
+    if (addresses.empty() || state->halt) return -1;
+    int fd = MLConnectHappyEyeballs(addresses, state->wakeReader, state->halt, remote, length);
+    if (fd < 0) return -1;
+    std::lock_guard guard(state->mutex);
+    if (state->halt) {
+        close(fd);
+        return -1;
+    }
+    state->socket = fd;
+    return fd;
 }
 static bool MLSetIdentity(Connection &connection, NSArray *identities) {
     if (!identities.count) return true;
@@ -99,8 +161,7 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
         if (certificate) { NSData *data=CFBridgingRelease(SecCertificateCopyData(certificate)); chain.emplace_back(MLBytes(data)); CFRelease(certificate); }
     }
     if (chain.empty() || !privateData.length) return false;
-    auto bytes=static_cast<const unsigned char *>(privateData.bytes);
-    EVP_PKEY *raw=d2i_AutoPrivateKey(nullptr,&bytes,(long)privateData.length);
+    EVP_PKEY *raw=MLCreatePrivateKeyFromData(privateData);
     Key key(raw); return key && connection.setCert(chain,key);
 }
 
@@ -109,6 +170,7 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
     dispatch_queue_t _worker;
     NSString *_hostname;
     NSUInteger _port;
+    std::atomic_bool _forceTCP;
     BOOL _connected, _peerCertificateChainTrusted;
     BOOL _automaticReconnectEnabled, _restoringSession, _hasJoinedSession;
     NSString *_authenticationUsername, *_authenticationPassword;
@@ -123,12 +185,24 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
     NSArray<MLCertificate *> *_peerCertificates;
     NSData *_acceptedCertificate, *_sessionCertificate;
     NSString *_serverVersion, *_serverRelease, *_serverOSName, *_serverOSVersion;
+    std::atomic<uint32_t> _tcpPackets, _udpPackets;
+    std::atomic<float> _tcpPingAverage, _tcpPingVariance, _udpPingAverage, _udpPingVariance;
+    std::atomic<bool> _udpActive;
 }
 - (instancetype)init {
     if ((self=[super init])) { _worker=dispatch_queue_create("com.rubycore.mumble.libmumble.transport",DISPATCH_QUEUE_SERIAL); lib::init(); }
     return self;
 }
-- (void)dealloc { [_reconnectTimer invalidate];if(_pathMonitor)nw_path_monitor_cancel(_pathMonitor);if (_state) _state->cancel(); lib::deinit(); }
+- (void)dealloc {
+    NSTimer *timer=_reconnectTimer;
+    if (timer) {
+        if (NSThread.isMainThread) [timer invalidate];
+        else dispatch_async(dispatch_get_main_queue(), ^{ [timer invalidate]; });
+    }
+    if(_pathMonitor)nw_path_monitor_cancel(_pathMonitor);
+    if (_state) _state->cancel();
+    lib::deinit();
+}
 - (NSString *)hostname { return _hostname; }
 - (NSUInteger)port { return _port; }
 - (BOOL)connected { return _connected; }
@@ -138,6 +212,13 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
 - (NSString *)serverRelease { return _serverRelease; }
 - (NSString *)serverOSName { return _serverOSName; }
 - (NSString *)serverOSVersion { return _serverOSVersion; }
+- (uint32_t)tcpPackets { return _tcpPackets.load(std::memory_order_relaxed); }
+- (uint32_t)udpPackets { return _udpPackets.load(std::memory_order_relaxed); }
+- (float)tcpPingAverage { return _tcpPingAverage.load(std::memory_order_relaxed); }
+- (float)tcpPingVariance { return _tcpPingVariance.load(std::memory_order_relaxed); }
+- (float)udpPingAverage { return _udpPingAverage.load(std::memory_order_relaxed); }
+- (float)udpPingVariance { return _udpPingVariance.load(std::memory_order_relaxed); }
+- (BOOL)udpActive { return _udpActive.load(std::memory_order_relaxed); }
 - (std::shared_ptr<MLNetworkState>)networkState { @synchronized(self) { return _state; } }
 - (void)deliver:(const std::shared_ptr<MLNetworkState> &)state block:(void (^)(void))block {
     // A block captures C++ reference parameters by reference. Own the state
@@ -146,6 +227,17 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([self networkState]==ownedState && !ownedState->halt) block();
     });
+}
+- (BOOL)forceTCP { return _forceTCP.load(); }
+- (void)setForceTCP:(BOOL)forceTCP {
+    BOOL previous = _forceTCP.exchange(forceTCP);
+    if (previous && !forceTCP) {
+        auto state = [self networkState];
+        if (state && !state->halt) {
+            state->probeUDP = true;
+            state->wake();
+        }
+    }
 }
 - (BOOL)automaticReconnectEnabled {return _automaticReconnectEnabled;}
 - (BOOL)isRestoringSession {return _restoringSession;}
@@ -184,6 +276,10 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
 }
 - (void)disconnectTransport {
     auto state=[self networkState];if(state)state->cancel();_connected=NO;
+    _tcpPackets.store(0,std::memory_order_relaxed);_udpPackets.store(0,std::memory_order_relaxed);
+    _tcpPingAverage.store(0.0f,std::memory_order_relaxed);_tcpPingVariance.store(0.0f,std::memory_order_relaxed);
+    _udpPingAverage.store(0.0f,std::memory_order_relaxed);_udpPingVariance.store(0.0f,std::memory_order_relaxed);
+    _udpActive.store(false,std::memory_order_relaxed);
     [[MLAudio sharedAudio]setMainConnectionForAudio:nil];
 }
 - (void)disconnect {
@@ -278,18 +374,19 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
 }
 - (void)openTransportToHost:(NSString *)hostname port:(NSUInteger)port {
     [self disconnectTransport];
-    if (![_hostname isEqual:hostname] || _port!=port) _acceptedCertificate=nil;
-    _hostname=[hostname copy]; _port=port; _peerCertificates=@[]; _peerCertificateChainTrusted=NO;
+    NSString *normalizedHost = MLNormalizeHostString(hostname);
+    if (![_hostname isEqual:normalizedHost] || _port!=port) _acceptedCertificate=nil;
+    _hostname=[normalizedHost copy]; _port=port; _peerCertificates=@[]; _peerCertificateChainTrusted=NO;
     [self.model reset];
-    if (!hostname.length || !port || port>UINT16_MAX) {
+    if (!normalizedHost.length || !port || port>UINT16_MAX) {
         if ([self.delegate respondsToSelector:@selector(connection:unableToConnectWithError:)])
             [self.delegate connection:self unableToConnectWithError:MLNetworkError(NSLocalizedString(@"Invalid server address or port", nil),(NSInteger)Code::Invalid)];
         return;
     }
-    auto state=std::make_shared<MLNetworkState>();state->expectedCertificate=_restoringSession ? [_sessionCertificate copy] : nil;
+    auto state=std::make_shared<MLNetworkState>();state->port=port;state->expectedCertificate=_restoringSession ? [_sessionCertificate copy] : nil;
     @synchronized(self) { _state=state; }
     NSArray *identity=[self.certificateChain copy]; NSData *accepted=[_acceptedCertificate copy];
-    dispatch_async(_worker, ^{ @autoreleasepool { [self run:state hostname:hostname identity:identity accepted:accepted]; } });
+    dispatch_async(_worker, ^{ @autoreleasepool { [self run:state hostname:normalizedHost identity:identity accepted:accepted]; } });
 }
 - (void)reconnect { [self connectToHost:_hostname port:_port]; }
 - (void)setIgnoreSSLVerification:(BOOL)ignore {
@@ -334,7 +431,7 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
 - (void)run:(std::shared_ptr<MLNetworkState>)state hostname:(NSString *)hostname identity:(NSArray *)identity accepted:(NSData *)accepted {
     if(state->halt)return;
     sockaddr_storage remote{}; socklen_t remoteLength=0;
-    int fd=MLConnect(hostname,self.port,*state,remote,remoteLength);
+    int fd=MLConnect(hostname,state->port,state,remote,remoteLength);
     if (fd<0) {
         [self deliver:state block:^{ [self transportFailed:MLNetworkError(NSLocalizedString(@"The server could not be reached",nil),(NSInteger)Code::Reach) opened:NO retryable:YES]; }]; return;
     }
@@ -344,18 +441,54 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
         cleanup(); [self deliver:state block:^{ [self transportFailed:MLNetworkError(NSLocalizedString(@"Unable to load the client identity or initialize TLS",nil),(NSInteger)Code::Init) opened:NO retryable:NO]; }]; return;
     }
     bool modernVoice=false, synchronized=false, rejected=false;
-    uint32_t ownSession=UINT32_MAX;
+    uint32_t ownSession=UINT32_MAX, cryptResyncs=0;
+    MLPingStats tcpPingStats, udpPingStats;
+    MLPacketLossEstimator packetLoss;
+    int lastReportedLossPerc = -1;
     MLVoiceCrypt crypt;
     int udp=-1;
     MLClock::time_point lastUDP{}, lastPacket=MLClock::now(), lastPing=MLClock::now(), lastResync{}, lastVoice{};
     Code failure=Code::Success;
+    auto nowMicros=[&]() -> uint64_t {
+        return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(MLClock::now().time_since_epoch()).count();
+    };
+    auto publishPacketLoss=[&]() {
+        if ([self networkState]!=state || state->halt) return;
+        bool activeUDP = udp>=0 && crypt.valid && !self.forceTCP && lastUDP!=MLClock::time_point{} && (MLClock::now()-lastUDP<std::chrono::seconds(20));
+        int lossPerc = activeUDP ? packetLoss.packetLossPercent() : 0;
+        if (lossPerc != lastReportedLossPerc) {
+            lastReportedLossPerc = lossPerc;
+            [self deliver:state block:^{ [[MLAudio sharedAudio] setNetworkPacketLossPercent:lossPerc]; }];
+        }
+    };
+    auto publishStats=[&]() {
+        if ([self networkState]!=state || state->halt) return;
+        _tcpPackets.store(tcpPingStats.totalPackets,std::memory_order_relaxed);
+        _udpPackets.store(udpPingStats.totalPackets,std::memory_order_relaxed);
+        _tcpPingAverage.store(tcpPingStats.avgMs,std::memory_order_relaxed);
+        _tcpPingVariance.store(tcpPingStats.varMs2,std::memory_order_relaxed);
+        _udpPingAverage.store(udpPingStats.avgMs,std::memory_order_relaxed);
+        _udpPingVariance.store(udpPingStats.varMs2,std::memory_order_relaxed);
+        bool activeUDP = udp>=0 && crypt.valid && !self.forceTCP && lastUDP!=MLClock::time_point{} && (MLClock::now()-lastUDP<std::chrono::seconds(20));
+        _udpActive.store(activeUDP,std::memory_order_relaxed);
+        publishPacketLoss();
+    };
     auto write=[&](const google::protobuf::Message &message) { return connection->write(tcp::Pack(message).buf(),true,[&](){ return state->halt.load(); }); };
     auto receiveVoice=[&](Buf packet) {
         if (packet.empty()) return;
         if (modernVoice) {
             udp::NetHeader header; header.type=std::to_integer<uint8_t>(packet[0]); udp::Pack wire(header,(uint32_t)packet.size()-1);
             std::copy(packet.begin()+1,packet.end(),wire.data().begin());
-            if (udp::Message::type(wire)==udp::Message::Type::Ping) { lastUDP=MLClock::now(); return; }
+            if (udp::Message::type(wire)==udp::Message::Type::Ping) {
+                lastUDP=MLClock::now();
+                udp::Message::Ping replyPing;
+                if (wire(replyPing)) {
+                    auto elapsedNs=std::chrono::duration_cast<std::chrono::nanoseconds>(mumble::Message::Clock::now()-replyPing.timestamp).count();
+                    if (elapsedNs>=0) udpPingStats.recordSampleMs((double)elapsedNs / 1.0e6);
+                }
+                publishStats();
+                return;
+            }
             udp::Message::Audio audio;
             if (!wire(audio) || audio.direction!=udp::Message::Audio::ServerToClient || !audio.senderSession || audio.opusData.size()>8192) return;
             NSData *opus=MLData(audio.opusData); auto session=*audio.senderSession; auto sequence=audio.frameNumber; BOOL end=audio.isTerminator;
@@ -364,7 +497,20 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
             [self queueReceivedVoice:opus session:session sequence:sequence talkState:talk terminator:end state:state];
         } else {
             uint8_t type=std::to_integer<uint8_t>(packet[0])>>5;
-            if (type==1) { lastUDP=MLClock::now(); return; } // Legacy encrypted ping.
+            if (type==1) {
+                lastUDP=MLClock::now();
+                if (packet.size()>1) {
+                    PacketDataStream pingStream(BufView(packet).subspan(1));
+                    uint64_t echoedUs=0;
+                    pingStream >> echoedUs;
+                    uint64_t currentUs=nowMicros();
+                    if (pingStream && currentUs>=echoedUs) {
+                        udpPingStats.recordSampleMs((double)(currentUs-echoedUs) / 1000.0);
+                    }
+                }
+                publishStats();
+                return;
+            } // Legacy encrypted ping.
             if (type!=4 || packet.size()<2) return;
             PacketDataStream stream(BufView(packet).subspan(1)); uint64_t session=0, sequence=0, size=0;
             stream >> session >> sequence >> size;
@@ -384,6 +530,22 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
     feedback.pack=[&](tcp::Pack &packet) {
         lastPacket=MLClock::now(); uint16_t type=Endian::toHost(packet.header().type); NSData *data=MLData(packet.data());
         switch (static_cast<tcp::Message::Type>(type)) {
+            case tcp::Message::Type::Ping: {
+                MumbleTCP::Ping reply;
+                if (reply.ParseFromArray(data.bytes,(int)data.length)) {
+                    if (reply.has_timestamp()) {
+                        uint64_t currentUs=nowMicros();
+                        if (currentUs>=reply.timestamp()) {
+                            tcpPingStats.recordSampleMs((double)(currentUs-reply.timestamp()) / 1000.0);
+                        }
+                    }
+                    if (reply.has_good() || reply.has_lost()) {
+                        packetLoss.recordUplink(reply.good(), reply.lost());
+                    }
+                    publishStats();
+                }
+                break;
+            }
             case tcp::Message::Type::Version: {
                 MumbleTCP::Version version; if (!version.ParseFromArray(data.bytes,(int)data.length)) break;
                 Version number=version.has_version_v2() ? Version(version.version_v2()) : Version(version.version_v1());
@@ -400,8 +562,16 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
             case tcp::Message::Type::CryptSetup: {
                 MumbleTCP::CryptSetup message; if (!message.ParseFromArray(data.bytes,(int)data.length)) break;
                 auto view=[](const std::string &value)->BufViewConst { return {reinterpret_cast<const std::byte *>(value.data()),value.size()}; };
-                if (message.key().size()==16 && message.client_nonce().size()==16 && message.server_nonce().size()==16) crypt.setup(view(message.key()),view(message.client_nonce()),view(message.server_nonce()));
-                else if (message.server_nonce().size()==16) { crypt.resync(view(message.server_nonce())); lastUDP={}; }
+                if (message.key().size()==16 && message.client_nonce().size()==16 && message.server_nonce().size()==16) {
+                    if (crypt.setup(view(message.key()),view(message.client_nonce()),view(message.server_nonce())) && !self.forceTCP) {
+                        state->probeUDP=true;
+                    }
+                }
+                else if (message.server_nonce().size()==16) {
+                    crypt.resync(view(message.server_nonce())); ++cryptResyncs; lastUDP={};
+                    if (!self.forceTCP) state->probeUDP=true;
+                    publishStats();
+                }
                 else if (!message.has_key() && !message.has_server_nonce() && crypt.valid) {
                     MumbleTCP::CryptSetup reply; reply.set_client_nonce(crypt.sendNonce.data(),crypt.sendNonce.size()); write(reply);
                 }
@@ -464,18 +634,40 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
     if (!trusted && !acceptedLeaf) {
         cleanup(); [self deliver:state block:^{[self handleUntrustedCertificates:peer];}]; return;
     }
+    MLVersion *clientVersion=MLVersion.sharedVersion;
     MumbleTCP::Version version; version.set_version_v1(lib::version().blob32()); version.set_version_v2(lib::version().blob64());
-    version.set_release(MLUTF8(MLVersion.sharedVersion.releaseString)); version.set_os("iOS");
+    version.set_release(MLUTF8(clientVersion.releaseString)); version.set_os(MLUTF8(clientVersion.osName));
+    NSString *osVersion=clientVersion.osVersion;
+    if (osVersion.length) version.set_os_version(MLUTF8(osVersion));
     failure=write(version);
+    if (failure!=Code::Success) {
+        cleanup(); [self deliver:state block:^{ [self transportFailed:MLNetworkError(NSLocalizedString(@"The connection was interrupted",nil),(NSInteger)failure) opened:NO retryable:YES]; }]; return;
+    }
     [self deliver:state block:^{[self transportOpened];}];
     udp=socket(remote.ss_family,SOCK_DGRAM,IPPROTO_UDP);
     if (udp>=0) { fcntl(udp,F_SETFL,fcntl(udp,F_GETFL,0)|O_NONBLOCK); if (connect(udp,(sockaddr *)&remote,remoteLength)) { close(udp); udp=-1; } }
     auto sendVoice=[&](BufViewConst plain) {
-        bool available=udp>=0 && crypt.valid && !self.forceTCP && MLClock::now()-lastUDP<std::chrono::seconds(10);
+        bool available=udp>=0 && crypt.valid && !self.forceTCP && lastUDP!=MLClock::time_point{} && MLClock::now()-lastUDP<std::chrono::seconds(20);
         if (available) { auto packet=crypt.encrypt(plain); if (!packet.empty() && send(udp,packet.data(),packet.size(),0)==(ssize_t)packet.size()) return; }
         tcp::NetHeader header{Endian::toNetwork((uint16_t)tcp::Message::Type::UDPTunnel),Endian::toNetwork((uint32_t)plain.size())};
         tcp::Pack packet(header); std::copy(plain.begin(),plain.end(),packet.data().begin());
         auto code=connection->write(packet.buf(),true,[&](){ return state->halt.load(); }); if (code!=Code::Success) failure=code;
+    };
+    auto sendUDPPing=[&](uint64_t timestamp) {
+        if (udp>=0 && crypt.valid && !self.forceTCP) {
+            Buf plain;
+            if (modernVoice) {
+                udp::Message::Ping udpPing;
+                udpPing.timestamp=mumble::Message::Clock::now();
+                udp::Pack packet(udpPing);
+                plain.assign(packet.buf().begin(),packet.buf().end());
+            } else {
+                plain.resize(16); plain[0]=std::byte{1<<5};
+                PacketDataStream stream(BufView(plain).subspan(1)); stream << timestamp;
+                plain.resize(1+stream.data().size());
+            }
+            auto packet=crypt.encrypt(plain); if (!packet.empty()) send(udp,packet.data(),packet.size(),0);
+        }
     };
     std::deque<Buf> outgoing; std::deque<MLVoiceFrame> frames;
     while (!state->halt && !rejected && failure==Code::Success) {
@@ -495,18 +687,32 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
                 }
             }
             outgoing.clear(); frames.clear();
+            if (failure!=Code::Success) break;
             auto now=MLClock::now();
+            if (state->probeUDP.exchange(false)) {
+                sendUDPPing(nowMicros());
+            }
             auto pingInterval=MLKeepaliveInterval(synchronized,now,lastVoice);
             if (now-lastPing>=pingInterval) {
-                MumbleTCP::Ping ping; ping.set_timestamp((uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
-                ping.set_good(crypt.good); ping.set_late(crypt.latePackets); ping.set_lost(crypt.lost); failure=write(ping);
-                if (udp>=0 && crypt.valid && !self.forceTCP) {
-                    Buf plain;
-                    if (modernVoice) { udp::Message::Ping udpPing; udp::Pack packet(udpPing); plain.assign(packet.buf().begin(),packet.buf().end()); }
-                    else { plain.resize(16); plain[0]=std::byte{1<<5}; PacketDataStream stream(BufView(plain).subspan(1)); stream << ping.timestamp(); plain.resize(1+stream.data().size()); }
-                    auto packet=crypt.encrypt(plain); if (!packet.empty()) send(udp,packet.data(),packet.size(),0);
-                }
+                uint64_t tsUs=nowMicros();
+                MumbleTCP::Ping ping;
+                ping.set_timestamp(tsUs);
+                ping.set_good(crypt.good);
+                ping.set_late(crypt.latePackets);
+                ping.set_lost(crypt.lost);
+                ping.set_resync(cryptResyncs);
+                ping.set_udp_packets(udpPingStats.totalPackets);
+                ping.set_tcp_packets(tcpPingStats.totalPackets);
+                ping.set_udp_ping_avg(udpPingStats.avgMs);
+                ping.set_udp_ping_var(udpPingStats.varMs2);
+                ping.set_tcp_ping_avg(tcpPingStats.avgMs);
+                ping.set_tcp_ping_var(tcpPingStats.varMs2);
+                failure=write(ping);
+                if (failure!=Code::Success) break;
+                sendUDPPing(tsUs);
                 lastPing=now;
+                packetLoss.recordDownlink(crypt.good, crypt.lost);
+                publishStats();
             }
             if (now-lastPacket>std::chrono::seconds(30)) { failure=Code::Timeout; break; }
             // Sleep until socket activity, an outgoing packet, cancellation, or the next keepalive.
@@ -524,12 +730,15 @@ static bool MLSetIdentity(Connection &connection, NSArray *identities) {
             else if (sockets[0].revents&(POLLHUP|POLLERR|POLLNVAL)) { failure=Code::Disconnect; break; }
             if (udp>=0 && sockets[1].revents&POLLIN) {
                 std::array<std::byte,65536> bytes;
-                ssize_t size=recv(udp,bytes.data(),bytes.size(),0);
-                if (size>4) {
-                    auto plain=crypt.decrypt({bytes.data(),(size_t)size});
-                    auto receivedAt=MLClock::now();
-                    if (!plain.empty()) { lastUDP=receivedAt; receiveVoice(std::move(plain)); }
-                    else if (crypt.valid && receivedAt-lastResync>std::chrono::seconds(5)) { MumbleTCP::CryptSetup request; write(request); lastResync=receivedAt; }
+                for (int drained=0; drained<32 && !state->halt; ++drained) {
+                    ssize_t size=recv(udp,bytes.data(),bytes.size(),0);
+                    if (size<=0) break;
+                    if (size>4) {
+                        auto plain=crypt.decrypt({bytes.data(),(size_t)size});
+                        auto receivedAt=MLClock::now();
+                        if (!plain.empty()) { lastUDP=receivedAt; receiveVoice(std::move(plain)); }
+                        else if (crypt.valid && receivedAt-lastResync>std::chrono::seconds(5)) { MumbleTCP::CryptSetup request; write(request); lastResync=receivedAt; }
+                    }
                 }
             }
         }

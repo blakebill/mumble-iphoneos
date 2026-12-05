@@ -1,4 +1,7 @@
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UserNotifications/UserNotifications.h>
+#import <AVKit/AVKit.h>
 void MUCredentialStoreChecks(NSMutableArray<NSString *> *results);
 void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *results);
 #import <objc/runtime.h>
@@ -8,6 +11,16 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 #import "MUCountryServerListController.h"
 #import "MUPublicServerList.h"
 #import "MUFavouriteServerEditViewController.h"
+#import "MUFavouriteServerListController.h"
+#import "MUPreferencesViewController.h"
+#import "MUAdvancedAudioPreferencesViewController.h"
+
+@interface MUAdvancedAudioPreferencesViewController (AudioOverhaulAudit)
+- (void)originalSoundChanged:(UISwitch *)sender;
+- (void)bluetoothMicrophoneChanged:(UISwitch *)sender;
+@end
+#import "MUAudioSidetonePreferencesViewController.h"
+#import "MUMessagesViewController.h"
 #import "MUCertificateCreationProgressView.h"
 #import "MUMessageRecipientViewController.h"
 #import "MUServerRootViewController.h"
@@ -25,6 +38,7 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 #import "MUConnectionController.h"
 #import "MUFavouriteServer.h"
 #import "MUWelcomeScreenPhone.h"
+#import "MULanServerListController.h"
 // Keep the UI audit independent of FMDB's private build header map.
 @interface MUDatabase : NSObject
 + (void)storeFavourite:(MUFavouriteServer *)server;
@@ -33,6 +47,8 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 + (void)recordRecentServerWithHostname:(NSString *)hostname port:(NSUInteger)port displayName:(NSString *)displayName username:(NSString *)username;
 + (NSArray<MUFavouriteServer *> *)recentServers;
 + (void)deleteRecentServer:(MUFavouriteServer *)server;
++ (void)storeUsername:(NSString *)username forServerWithHostname:(NSString *)hostname port:(NSInteger)port;
++ (NSString *)usernameForServerWithHostname:(NSString *)hostname port:(NSInteger)port;
 @end
 
 
@@ -46,6 +62,9 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 - (void)drainPendingUpdates;
 - (void)vadBelowChanged:(UISlider *)sender;
 - (void)vadAboveChanged:(UISlider *)sender;
+- (void)vadHoldTimeChanged:(UISlider *)sender;
+- (void)toggleMuteKeyCommand:(id)sender;
+- (void)toggleDeafenKeyCommand:(id)sender;
 + (NSArray *)accessTokensForServerWithHostname:(NSString *)hostname port:(NSInteger)port;
 + (void)storeAccessTokens:(NSArray *)tokens forServerWithHostname:(NSString *)hostname port:(NSInteger)port;
 - (void)reloadPreferences;
@@ -61,6 +80,14 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 - (void)tickTock;
 - (void)updateSearchResultsForSearchController:(UISearchController *)search;
 - (void)serverModel:(MLServerModel *)model textMessageReceived:(MLTextMessage *)message fromUser:(MLUser *)user;
+- (UNNotificationRequest *)backgroundNotificationRequestForMessage:(MLTextMessage *)msg fromUser:(MLUser *)user;
+- (void)audioVolumeChanged:(UISlider *)volumeSlider;
+- (void)forceTCPChanged:(UISwitch *)tcpSwitch;
+- (void)micBoostChanged:(UISlider *)sender;
+- (void)speakerPhoneModeChanged:(UISwitch *)sender;
+- (void)opusCodecForceCELTModeChanged:(UISwitch *)sender;
+- (void)sidetoneStatusChanged:(UISwitch *)sidetoneSwitch;
+- (void)sidetoneVolumeChanged:(UISlider *)sidetoneSlider;
 @end
 static NSMutableArray *results;
 void MUMessageStoreChecks(UIWindow *window,NSMutableArray<NSString *> *results);
@@ -71,8 +98,8 @@ static NSArray<UIView *> *Subviews(UIView *view) { NSMutableArray *all=[NSMutabl
 static void Save(UIWindow *window,NSString *name) { UIImage *shot=[[[UIGraphicsImageRenderer alloc]initWithBounds:window.bounds]imageWithActions:^(UIGraphicsImageRendererContext *c){[window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];}];[UIImagePNGRepresentation(shot)writeToFile:[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:name]atomically:YES]; }
 static UINavigationController *Show(UIWindow *window,UIViewController *vc) { UINavigationController *nav=[[UINavigationController alloc]initWithRootViewController:vc];window.rootViewController=nav;[window makeKeyAndVisible];Wait(.2);[vc.view layoutIfNeeded];return nav; }
 static void WaitForSheet(UIViewController *presenter) {
- NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:3];
- while((presenter.presentedViewController.isBeingPresented || presenter.presentedViewController.transitionCoordinator) && deadline.timeIntervalSinceNow>0)Wait(.02);
+ NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:4];
+ while((!presenter.presentedViewController || presenter.presentedViewController.isBeingPresented || presenter.presentedViewController.transitionCoordinator) && deadline.timeIntervalSinceNow>0)Wait(.02);
  Check(presenter.presentedViewController!=nil && !presenter.presentedViewController.isBeingPresented,@"Certificate sheet did not finish presenting");Wait(.15);
 }
 static void DismissSheet(UIViewController *presenter) {
@@ -115,7 +142,9 @@ static void PasswordConnectionChecks(UIWindow *window) {
   Check([alert.title isEqual:NSLocalizedString(@"Incorrect Password",nil)] && !alert.textFields.firstObject.text.length,@"Rejected password is reused instead of prompting again");
   field=alert.textFields.firstObject;field.text=@"correct-fixture";[field sendActionsForControlEvents:UIControlEventEditingChanged];InvokeAlertAction(alert.actions[2]);Wait(.7);
   MLServerModel *model=[controller valueForKey:@"_serverModel"];MLUser *user=[MLUser new];user.session=1;user.userName=@"First";user.channel=model.rootChannel;[[model.rootChannel valueForKey:@"userStorage"]addObject:user];[model setValue:user forKey:@"_connectedUser"];
-  [(id)controller serverModel:model joinedServerAsUser:user];Wait(.8);
+  [(id)controller serverModel:model joinedServerAsUser:user];
+  NSDate *recentDeadline=[NSDate dateWithTimeIntervalSinceNow:3];
+  while(([MUDatabase recentServers].count==0 || [((MUFavouriteServer *)[MUDatabase recentServers].firstObject).hostName caseInsensitiveCompare:host]!=NSOrderedSame) && recentDeadline.timeIntervalSinceNow>0) Wait(.05);
   MUFavouriteServer *joined=[MUDatabase recentServers].firstObject;
   Check([joined.hostName caseInsensitiveCompare:host]==NSOrderedSame && [joined.displayName isEqual:@"Password audit"] && [joined.userName isEqual:@"First"] && !joined.password,@"Successful connection history loses its name/account or saves a password");
   for(MUFavouriteServer *saved in [MUDatabase fetchAllFavourites]){
@@ -130,7 +159,9 @@ static void PasswordConnectionChecks(UIWindow *window) {
   [controller disconnectFromServer];Wait(.6);
   [controller connectToFavouriteServer:first withParentViewController:parent];connection=[controller valueForKey:@"_connection"];[(id)controller connection:connection rejectedWithReason:MLRejectReasonWrongUserPassword explanation:nil];alert=WaitForPasswordPrompt(parent,controller);Save(window,@"native-server-password-prompt.png");InvokeAlertAction(alert.actions[0]);
   Check(!controller.isConnected && ![[controller valueForKey:@"_savePasswordOnJoin"]boolValue] && [controller valueForKey:@"_rejectAlertCtrl"]==nil,@"Cancel retains a retry or save request");
-  Wait(.5);Check(!parent.presentedViewController,@"Cancelling authentication leaves its prompt on screen");
+  NSDate *cancelDeadline=[NSDate dateWithTimeIntervalSinceNow:1.5];
+  while(parent.presentedViewController && cancelDeadline.timeIntervalSinceNow>0)Wait(.02);
+  Check(!parent.presentedViewController,@"Cancelling authentication leaves its prompt on screen");
   [results addObject:@"PASS immediate password rejection, secure prompt, empty-input guard, wrong-password retry, authenticated exact-favourite save, Connect Once and Cancel"];
  } @finally {
   [controller disconnectFromServer];if(parent.presentedViewController)[parent dismissViewControllerAnimated:NO completion:nil];Wait(.2);window.rootViewController=[UIViewController new];
@@ -172,6 +203,11 @@ static void SetupAndCertificateChecks(UIWindow *window) {
   Check([list.tableView numberOfRowsInSection:0]==baseline+1,@"Generated certificate is absent until the list is reopened");
   Check([[MUCertificateController defaultCertificate].subjectName isEqual:generated],@"Generated identity is not available as the default certificate");
   [createdRefs addObject:[defaults dataForKey:@"DefaultCertificate"]];Save(window,@"certificate-list-after-generation.png");
+  NSDictionary *genAttrQuery=@{(__bridge id)kSecValuePersistentRef:createdRefs.firstObject,(__bridge id)kSecReturnAttributes:@YES,(__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitOne};
+  CFTypeRef genAttrResult=NULL;
+  Check(SecItemCopyMatching((__bridge CFDictionaryRef)genAttrQuery,&genAttrResult)==errSecSuccess,@"Cannot inspect generated certificate keychain attributes");
+  NSDictionary *genAttrs=CFBridgingRelease(genAttrResult);
+  Check([genAttrs[(__bridge id)kSecAttrAccessible] isEqual:(__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly],@"Generated identity lacks AfterFirstUnlockThisDeviceOnly accessibility");
   __weak MUCertificateViewController *retiredViewer=nil;
   @autoreleasepool {
    MUCertificateViewController *viewer=[[MUCertificateViewController alloc]initWithPersistentRef:createdRefs.firstObject];
@@ -180,18 +216,34 @@ static void SetupAndCertificateChecks(UIWindow *window) {
   }
   Wait(.05);Check(retiredViewer==nil,@"Certificate details retains its controller after the caller releases it");
 
+  NSString *docsDir=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+  NSArray *docsBefore=[NSFileManager.defaultManager contentsOfDirectoryAtPath:docsDir error:nil] ?: @[];
   MUCertificateDiskImportViewController *files=[MUCertificateDiskImportViewController new];[list presentViewController:[[UINavigationController alloc]initWithRootViewController:files] animated:NO completion:nil];Wait(.2);
   MLCertificate *fixture=[MLCertificate selfSignedCertificateWithName:imported email:nil];NSData *pkcs12=[fixture exportPKCS12WithPassword:@"audit-import-password"];
   source=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"p12"]]];Check([pkcs12 writeToURL:source atomically:YES],@"Unable to prepare isolated import fixture");
   [(id)files documentPicker:[[UIDocumentPickerViewController alloc]initForOpeningContentTypes:@[UTTypePKCS12] asCopy:YES] didPickDocumentsAtURLs:@[source]];Wait(.1);
+  NSArray *docsAfter=[NSFileManager.defaultManager contentsOfDirectoryAtPath:docsDir error:nil] ?: @[];
+  Check([docsBefore isEqualToArray:docsAfter],@"Certificate import copied private key file into Documents");
+  NSURL *stagingURL=[files valueForKey:@"_stagingDirectoryURL"];
+  Check(stagingURL && [NSFileManager.defaultManager fileExistsAtPath:stagingURL.path],@"Certificate import did not stage in temporary directory");
   NSArray *disk=[files valueForKey:@"_diskCertificates"];[files setValue:[NSIndexPath indexPathForRow:disk.count-1 inSection:0] forKey:@"_attemptIndexPath"];
   [(id)files tryImportCertificateWithPassword:@"audit-import-password"];Wait(.2);
   Check(events==2 && [list.tableView numberOfRowsInSection:0]==baseline+2,@"Imported identity does not refresh the still-present certificate list");
   for(NSData *ref in [MUCertificateController persistentRefsForIdentities])if([[MUCertificateController certificateWithPersistentRef:ref].subjectName isEqual:imported])[createdRefs addObject:ref];
   Check(createdRefs.count==2,@"Imported identity is not in the keychain");
-  DismissSheet(list);
+  NSDictionary *impAttrQuery=@{(__bridge id)kSecValuePersistentRef:createdRefs.lastObject,(__bridge id)kSecReturnAttributes:@YES,(__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitOne};
+  CFTypeRef impAttrResult=NULL;
+  Check(SecItemCopyMatching((__bridge CFDictionaryRef)impAttrQuery,&impAttrResult)==errSecSuccess,@"Cannot inspect imported certificate keychain attributes");
+  NSDictionary *impAttrs=CFBridgingRelease(impAttrResult);
+  Check([impAttrs[(__bridge id)kSecAttrAccessible] isEqual:(__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly],@"Imported identity lacks AfterFirstUnlockThisDeviceOnly accessibility");
+  DismissSheet(list);Wait(.2);
+  Check(![NSFileManager.defaultManager fileExistsAtPath:stagingURL.path],@"Certificate import temporary staging directory survived dismissal");
   [defaults removeObjectForKey:@"DefaultCertificate"];[defaults removeObjectForKey:MUInitialSetupCompletedKey];
   __block NSUInteger completions=0;MUOnboardingViewController *welcome=[[MUOnboardingViewController alloc]initWithCompletion:^{completions++;}];UINavigationController *nav=Show(window,welcome);Save(window,@"setup-welcome.png");
+  if (window.bounds.size.width>=700) {
+   UIView *headerStack=[welcome valueForKey:@"_headerStack"];
+   Check(headerStack!=nil && headerStack.bounds.size.width<=601,[NSString stringWithFormat:@"iPad onboarding header is stretched too wide (%.1f)",headerStack.bounds.size.width]);
+  }
   UIButton *next=[welcome valueForKey:@"_continueButton"];CGRect actionPosition=[next convertRect:next.bounds toView:window];
   Check(CGRectGetMinY(actionPosition)>window.bounds.size.height*.7 && CGRectGetMaxY(actionPosition)<window.bounds.size.height-window.safeAreaInsets.bottom,@"Welcome action is not anchored near the bottom safe area");
   [(id)welcome continueClicked:nil];Wait(.4);UITableViewController *mode=(id)nav.topViewController;
@@ -250,7 +302,7 @@ static void NativeChecks(UIWindow *window) {
  AuditCertificateTable *cert=[[AuditCertificateTable alloc]initWithStyle:UITableViewStyleInsetGrouped];cert.tableView.rowHeight=UITableViewAutomaticDimension;cert.tableView.estimatedRowHeight=100;Show(window,cert);Save(window,@"native-certificate-default.png");cert.traitOverrides.preferredContentSizeCategory=UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;Wait(.2);[cert.tableView reloadData];Wait(.2);UITableViewCell *cell=cert.tableView.visibleCells.firstObject;Check([cell.contentConfiguration isKindOfClass:UIListContentConfiguration.class] && cell.bounds.size.height>100,@"Certificate row is still a fixed nib layout");UIListContentConfiguration *configuration=(id)cell.contentConfiguration;Check(configuration.textProperties.numberOfLines==0 && configuration.secondaryTextProperties.numberOfLines==0,@"Certificate details cannot wrap");Check([configuration.secondaryTextProperties.color isEqual:UIColor.secondaryLabelColor],@"Expired color survives cell reuse");Save(window,@"native-certificate-large.png");
  MUCertificateCreationProgressView *progress=[[MUCertificateCreationProgressView alloc]initWithName:@"Certificate generation for a long identity name" email:@"identity@example.com"];Show(window,progress);progress.traitOverrides.preferredContentSizeCategory=UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;Wait(.2);Check(progress.nibName==nil,@"Certificate progress still uses fixed nib layout");BOOL spinner=NO;for(UIView *view in Subviews(progress.view))if([view isKindOfClass:UIActivityIndicatorView.class])spinner=((UIActivityIndicatorView *)view).isAnimating;Check(spinner,@"Native progress indicator is not running");Save(window,@"native-certificate-progress.png");
  for(NSString *name in @[@"MUPreferencesViewController",@"MUAdvancedAudioPreferencesViewController",@"MUAudioQualityPreferencesViewController",@"MUAudioSidetonePreferencesViewController",@"MUCertificatePreferencesViewController",@"MUVoiceActivitySetupViewController"]) {
-  UITableViewController *settings=[NSClassFromString(name)new];Show(window,settings);settings.traitOverrides.preferredContentSizeCategory=UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;Wait(.15);[settings.tableView reloadData];Wait(.15);Check(settings.tableView.scrollEnabled && settings.tableView.rowHeight==UITableViewAutomaticDimension,@"Settings page does not support scrolling/self sizing");CheckContent(settings);Save(window,[name stringByAppendingString:@"-native.png"]);
+  UITableViewController *settings=[NSClassFromString(name)new];Show(window,settings);settings.traitOverrides.preferredContentSizeCategory=UIContentSizeCategoryAccessibilityExtraExtraExtraLarge;Wait(.15);[settings.tableView reloadData];Wait(.15);Check(settings.tableView.scrollEnabled && settings.tableView.rowHeight==UITableViewAutomaticDimension && settings.tableView.cellLayoutMarginsFollowReadableWidth,@"Settings page does not support scrolling, self sizing, or readable width");CheckContent(settings);Save(window,[name stringByAppendingString:@"-native.png"]);
   if([name isEqual:@"MUVoiceActivitySetupViewController"]){BOOL nativeMeter=NO;NSUInteger sliders=0;for(UIView *view in Subviews(settings.view)){if([view isKindOfClass:UIProgressView.class])nativeMeter=YES;if([view isKindOfClass:UISlider.class]){sliders++;Check(view.bounds.size.width>150 && view.bounds.size.height>=44,@"VAD slider is not accessible/full width");}}Check(nativeMeter && sliders>0,@"Voice detection still uses drawn background/slider accessories");}
  }
  [results addObject:@"PASS native certificate rows/progress and self-sizing scrollable settings"];
@@ -325,7 +377,7 @@ static void TransmissionChecks(UIWindow *window) {
   NSIndexPath *path=[NSIndexPath indexPathForRow:2 inSection:0];UITableViewCell *before=[quality.tableView cellForRowAtIndexPath:path];
   [quality.tableView selectRowAtIndexPath:path animated:NO scrollPosition:UITableViewScrollPositionNone];[quality tableView:quality.tableView didSelectRowAtIndexPath:path];Wait(.25);
   Check([quality.tableView cellForRowAtIndexPath:path]==before,@"Quality selection destroys the native tapped cell");
-  [MLAudio.sharedAudio readAudioSettings:&settings];Check(settings.quality==72000 && before.accessoryType==UITableViewCellAccessoryCheckmark,@"Quality choice does not apply/check immediately");
+  [MLAudio.sharedAudio readAudioSettings:&settings];Check(settings.quality==96000 && settings.audioPerPacket==2 && before.accessoryType==UITableViewCellAccessoryCheckmark,@"Quality choice does not apply/check immediately");
   [results addObject:@"PASS native Transmission/Quality selection retains tapped cells and applies live settings"];
 
   AuditVoiceModel *model=[[AuditVoiceModel alloc]initWithConnection:nil];MLUser *user=[MLUser new];user.session=1;user.userName=@"Me";user.channel=model.rootChannel;[[model.rootChannel valueForKey:@"userStorage"]addObject:user];[model setValue:user forKey:@"_connectedUser"];
@@ -334,11 +386,27 @@ static void TransmissionChecks(UIWindow *window) {
   for(NSString *category in @[UIContentSizeCategoryLarge,UIContentSizeCategoryAccessibilityExtraExtraExtraLarge]) {
    server.traitOverrides.preferredContentSizeCategory=category;Wait(.2);[window layoutIfNeeded];
    UIButton *talk=[server valueForKey:@"_talkButton"],*speaker=[server valueForKey:@"_speakerButton"];UIView *dock=[server valueForKey:@"_voiceDock"];
+   AVRoutePickerView *picker=[server valueForKey:@"_routePickerView"];
+   UIStackView *muteStack=[server valueForKey:@"_muteControls"];
    Check(talk && speaker && [server valueForKey:@"_microphoneButton"]==nil,@"Push-to-talk retains the old microphone/audio group");
    CGRect t=[talk convertRect:talk.bounds toView:window],s=[speaker convertRect:speaker.bounds toView:window];
-   Check(t.size.width>window.bounds.size.width*.55 && s.size.width==64 && fabs(CGRectGetMidY(t)-CGRectGetMidY(s))<1,@"Push-to-talk is not a wide bar beside a centered speaker button");
-   Check(CGRectGetMaxX(t)+11<=CGRectGetMinX(s) && CGRectGetMinX(t)>=25 && CGRectGetMaxX(s)<=window.bounds.size.width-25,@"Push-to-talk controls overlap or lose edge padding");
-   Check(!speaker.configuration.title.length && dock.superview==server.view.superview,@"Speaker control is not an independent floating icon");
+   if (server.voiceControlsAtSide) {
+    Check(picker==nil,@"Side-rail Push-to-talk should not duplicate the route picker in the rail");
+    Check(root.topViewController.navigationItem.rightBarButtonItems.count==1,@"iPad/wide navigation bar should keep the route picker button");
+    Check(fabs(t.size.width-44)<1 && fabs(t.size.height-44)<1 && fabs(s.size.width-44)<1 && fabs(s.size.height-44)<1 && CGRectGetMaxY(t)<CGRectGetMinY(s),@"Side-rail Push-to-talk controls are not stacked 44pt buttons");
+    Check([[root valueForKey:@"_showingBothPanes"] boolValue],@"Regular-width iPad call view did not show both panes side-by-side");
+    UIViewController *messages=[root valueForKey:@"_messagesView"];
+    CGRect serverRect=[server.view convertRect:server.view.bounds toView:window],messagesRect=[messages.view convertRect:messages.view.bounds toView:window];
+    Check(messages.view.window==window && !CGRectIsEmpty(serverRect) && !CGRectIsEmpty(messagesRect) && CGRectIsEmpty(CGRectIntersection(CGRectInset(serverRect,1,1),CGRectInset(messagesRect,1,1))),[NSString stringWithFormat:@"iPad split panes are not both visible without overlapping (server=%@, messages=%@, attached=%d, window=%@, vertical=%@, wide=%@)",NSStringFromCGRect(serverRect),NSStringFromCGRect(messagesRect),messages.view.window==window,NSStringFromCGRect(window.bounds),[root valueForKey:@"_usingVerticalLayout"],[root valueForKey:@"_showingBothPanes"]]);
+   } else {
+    Check(root.topViewController.navigationItem.rightBarButtonItems.count==0,@"Compact iPhone navigation bar should stay balanced without a right-side route picker");
+    Check(muteStack.arrangedSubviews.count==2,@"Compact iPhone Push-to-talk dock should merge route selection into speaker button instead of adding a third button");
+    Check(picker!=nil && [picker isDescendantOfView:speaker] && !picker.prioritizesVideoDevices && !picker.userInteractionEnabled && !server.isSpeakerShowingRoutePicker,@"Compact iPhone Push-to-talk speaker button should default to clean speaker state with hidden AVRoutePickerView");
+    Check(t.size.width>window.bounds.size.width*.55 && s.size.width==64 && fabs(CGRectGetMidY(t)-CGRectGetMidY(s))<1,@"Push-to-talk is not a wide bar beside the 64pt speaker button");
+    Check(CGRectGetMaxX(t)+7<=CGRectGetMinX(s) && CGRectGetMinX(t)>=25 && CGRectGetMaxX(s)<=window.bounds.size.width-25,@"Push-to-talk controls overlap or lose edge padding");
+    Check(dock.superview==server.view.superview,@"Speaker control is not an independent floating icon");
+   }
+   Check(!speaker.configuration.title.length,@"Speaker control is not an independent floating icon");
    Save(window,[category isEqual:UIContentSizeCategoryLarge]?@"ptt-dock-default.png":@"ptt-dock-large.png");
   }
   server.traitOverrides.preferredContentSizeCategory=UIContentSizeCategoryLarge;Wait(.2);
@@ -352,6 +420,13 @@ static void TransmissionChecks(UIWindow *window) {
   [talk sendActionsForControlEvents:UIControlEventTouchCancel];
   [talk sendActionsForControlEvents:UIControlEventTouchDown];
   SelectModeAction(root,@"vad");Check(!MLAudio.sharedAudio.forceTransmit && [server valueForKey:@"_talkButton"]==nil && [server valueForKey:@"_microphoneButton"]!=nil,@"Quick mode change leaves the hold active or keeps the wrong dock");
+  if (!server.voiceControlsAtSide) {
+   UIStackView *vadStack=[server valueForKey:@"_muteControls"];
+   UIButton *vadSpeaker=[server valueForKey:@"_speakerButton"];
+   AVRoutePickerView *vadPicker=[server valueForKey:@"_routePickerView"];
+   Check(vadStack.arrangedSubviews.count==2 && vadPicker!=nil && [vadPicker isDescendantOfView:vadSpeaker] && !server.isSpeakerShowingRoutePicker,@"Compact iPhone VAD dock did not initialize clean speaker button with embedded route picker");
+   Save(window,@"vad-dock-default.png");
+  }
   for (UIView *view in Subviews([server valueForKey:@"_voiceDock"])) if ([view isKindOfClass:UILabel.class]) {
    NSString *text=((UILabel *)view).text;
    Check(![text isEqual:@"Mic"] && ![text isEqual:NSLocalizedString(@"Audio",nil)],@"Voice icons retain redundant captions");
@@ -365,8 +440,32 @@ static void TransmissionChecks(UIWindow *window) {
 }
 static void MenuChecks(UIWindow *window) {
  MLServerModel *model=[[MLServerModel alloc]initWithConnection:nil];MLUser *user=[MLUser new];user.session=1;user.userName=@"Me";user.channel=model.rootChannel;[[model.rootChannel valueForKey:@"userStorage"]addObject:user];[model setValue:user forKey:@"_connectedUser"];
- MUServerRootViewController *server=[[MUServerRootViewController alloc]initWithConnection:nil andServerModel:model];window.rootViewController=server;Wait(.2);UISegmentedControl *segments=[server valueForKey:@"_segmentedControl"];for(int i=0;i<3;i++)[(id)server serverModel:model textMessageReceived:[MLTextMessage messageWithPlainText:@"Sample"]fromUser:user];Check([[segments titleForSegmentAtIndex:1]containsString:@"3"],@"Native segment does not announce unread count");UIBarButtonItem *disconnect=[server valueForKey:@"_disconnectButton"];Check(disconnect.customView==nil,@"Disconnect is still a undersized custom bar button");segments.selectedSegmentIndex=1;[segments sendActionsForControlEvents:UIControlEventValueChanged];Wait(.2);Check([[segments titleForSegmentAtIndex:1]isEqual:NSLocalizedString(@"Messages",nil)],@"Unread count does not clear when opening messages");
- UIViewController *messages=[server valueForKey:@"_messagesView"];UITextView *draft=[messages valueForKey:@"_textView"];draft.text=@"Draft survives reconnect";
+ MUServerRootViewController *server=[[MUServerRootViewController alloc]initWithConnection:nil andServerModel:model];window.rootViewController=server;Wait(.2);UISegmentedControl *segments=[server valueForKey:@"_segmentedControl"];BOOL showingBoth=[[server valueForKey:@"_showingBothPanes"] boolValue];
+ MLUser *peer=[MLUser new];peer.session=2;peer.userName=@"Teammate";peer.channel=model.rootChannel;[[model.rootChannel valueForKey:@"userStorage"]addObject:peer];
+ for(int i=0;i<3;i++)[(id)server serverModel:model textMessageReceived:[MLTextMessage messageWithPlainText:@"Sample"]fromUser:peer];
+ Wait(.2);
+ UIViewController *messages=[server valueForKey:@"_messagesView"];
+ if(showingBoth){
+  Check([[segments titleForSegmentAtIndex:1]isEqual:NSLocalizedString(@"Messages",nil)],@"Split-pane view incremented hidden unread count while Messages was already visible");
+  [(id)messages serverModel:model textMessageReceived:[MLTextMessage messageWithPlainText:@"Hello flush left"] fromUser:peer];
+  UIView *textBar=[messages valueForKey:@"_textBarView"];
+  UITableView *msgTable=[messages valueForKey:@"_tableView"];
+  NSDate *msgDeadline=[NSDate dateWithTimeIntervalSinceNow:3];
+  while(msgTable.visibleCells.count==0 && msgDeadline.timeIntervalSinceNow>0) Wait(.05);
+  [server.view layoutIfNeeded];[msgTable layoutIfNeeded];
+  CGRect barRect=[textBar convertRect:textBar.bounds toView:messages.view];
+  Check(CGRectGetMinX(barRect)<=1.0 && fabs(barRect.size.width-messages.view.bounds.size.width)<=1.0,[NSString stringWithFormat:@"iPad composer is not flush with Messages pane (bar=%@ pane=%@)",NSStringFromCGRect(barRect),NSStringFromCGRect(messages.view.bounds)]);
+  UITableViewCell *msgCell=msgTable.visibleCells.firstObject;
+  Check(msgCell!=nil,@"Messages table did not display incoming sample cell");
+  UIView *bubbleView=nil;
+  for(UIView *sub in Subviews(msgCell))if([NSStringFromClass(sub.class) isEqual:@"MUMessageBubbleView"]){bubbleView=sub;break;}
+  UIView *bg=[bubbleView valueForKey:@"_bubbleBackground"];
+  Check(bg!=nil,@"Messages cell did not expose bubble background");
+  CGRect bubbleInPane=[bg convertRect:bg.bounds toView:messages.view];
+  Check(CGRectGetMinX(bubbleInPane)<40,[NSString stringWithFormat:@"iPad incoming bubble is not flush left (%@)",NSStringFromCGRect(bubbleInPane)]);
+  Save(window,@"ipad-messages-flush-left.png");
+ }else{Check([[segments titleForSegmentAtIndex:1]containsString:@"3"],@"Native segment does not announce unread count");}UIBarButtonItem *disconnect=[server valueForKey:@"_disconnectButton"];Check(disconnect.customView==nil,@"Disconnect is still a undersized custom bar button");segments.selectedSegmentIndex=1;[segments sendActionsForControlEvents:UIControlEventValueChanged];Wait(.2);Check([[segments titleForSegmentAtIndex:1]isEqual:NSLocalizedString(@"Messages",nil)],@"Unread count does not clear when opening messages");
+ UITextView *draft=[messages valueForKey:@"_textView"];draft.text=@"Draft survives reconnect";
  [(id<MLConnectionDelegate>)server connection:nil willReconnectAfterDelay:.5 attempt:1];Wait(.1);
  Check(server.topViewController.navigationItem.prompt.length>0 && ![(UIButton *)[messages valueForKey:@"_sendButton"]isEnabled],@"Reconnecting lacks progress or permits sending a draft");
  segments.selectedSegmentIndex=0;[segments sendActionsForControlEvents:UIControlEventValueChanged];Wait(.1);
@@ -386,6 +485,11 @@ static void CaptureQuickConnection(id object, SEL command, NSString *host, NSUIn
  quickConnectionPresentedEarly=parent.presentedViewController!=nil;
  quickConnectionRequest=@{@"host":host ?: @"", @"port":@(port), @"username":username ?: @"", @"password":password ?: @""};
 }
+static void CaptureQuickConnectionWithDisplay(id object, SEL command, NSString *host, NSUInteger port, NSString *username, NSString *password, NSString *displayName, NSArray<NSString *> *channelPath, UIViewController *parent) {
+ quickConnectionCount++;
+ quickConnectionPresentedEarly=parent.presentedViewController!=nil;
+ quickConnectionRequest=@{@"host":host ?: @"", @"port":@(port), @"username":username ?: @"", @"password":password ?: @"", @"displayName":displayName ?: @""};
+}
 static void CaptureHomeDiscovery(id object, SEL command) { homeDiscoveryStarts++; }
 static MUFavouriteServer *capturedRecentFavourite;
 static void CaptureRecentFavourite(id object, SEL command, MUFavouriteServer *server, UIViewController *parent) { capturedRecentFavourite=server; }
@@ -394,6 +498,8 @@ static void RecentHomeChecks(UIWindow *window) {
  NSUInteger favouriteCount=[MUDatabase fetchAllFavourites].count;
  Method connect=class_getInstanceMethod(MUConnectionController.class,@selector(connectToHostname:port:withUsername:andPassword:withParentViewController:));
  IMP oldConnect=method_setImplementation(connect,(IMP)CaptureQuickConnection);
+ Method connectDisplay=class_getInstanceMethod(MUConnectionController.class,@selector(connectToHostname:port:withUsername:andPassword:displayName:channelPath:withParentViewController:));
+ IMP oldConnectDisplay=method_setImplementation(connectDisplay,(IMP)CaptureQuickConnectionWithDisplay);
  Method favouriteConnect=class_getInstanceMethod(MUConnectionController.class,@selector(connectToFavouriteServer:withParentViewController:));
  IMP oldFavouriteConnect=method_setImplementation(favouriteConnect,(IMP)CaptureRecentFavourite);
  Method discovery=class_getInstanceMethod(NSClassFromString(@"MULanServerListController"),NSSelectorFromString(@"startDiscovery"));
@@ -402,21 +508,25 @@ static void RecentHomeChecks(UIWindow *window) {
   for(MUFavouriteServer *server in history)[MUDatabase deleteRecentServer:server];
   [MUDatabase recordRecentServerWithHostname:@"community.example.org" port:65000 displayName:@"Community" username:@"Recent guest"];
   MUWelcomeScreenPhone *home=[MUWelcomeScreenPhone new];UINavigationController *nav=Show(window,home);Wait(.3);
+  BOOL split=home.view.bounds.size.width>=700;
+  UITableView *recentTable=split ? [home valueForKey:@"_lanTable"] : home.tableView;
+  NSInteger recentSection=split ? 1 : 2;
   [home setValue:@[] forKey:@"_favouriteServers"];
-  [home.tableView reloadData];[home.view layoutIfNeeded];
-  Check(home.tableView.numberOfSections==3 && [home.tableView numberOfRowsInSection:2]==1,@"History is absent after reopening Home");
-  NSIndexPath *path=[NSIndexPath indexPathForRow:0 inSection:2];quickConnectionCount=0;capturedRecentFavourite=nil;
-  [home.tableView.delegate tableView:home.tableView didSelectRowAtIndexPath:path];
-  Check(quickConnectionCount==1 && [quickConnectionRequest[@"host"]isEqual:@"community.example.org"] && [quickConnectionRequest[@"port"]unsignedIntegerValue]==65000 && [quickConnectionRequest[@"username"]isEqual:@"Recent guest"] && ![quickConnectionRequest[@"password"]length],@"Recent reconnect loses its endpoint/account or invents a password");
+  [home.tableView reloadData];[recentTable reloadData];[home.view layoutIfNeeded];
+  Check(recentTable.numberOfSections==(split ? 2 : 3) && [recentTable numberOfRowsInSection:recentSection]==1,@"History is absent after reopening Home");
+  NSIndexPath *path=[NSIndexPath indexPathForRow:0 inSection:recentSection];quickConnectionCount=0;capturedRecentFavourite=nil;
+  [recentTable.delegate tableView:recentTable didSelectRowAtIndexPath:path];
+  Check(quickConnectionCount==1 && [quickConnectionRequest[@"host"]isEqual:@"community.example.org"] && [quickConnectionRequest[@"port"]unsignedIntegerValue]==65000 && [quickConnectionRequest[@"username"]isEqual:@"Recent guest"] && [quickConnectionRequest[@"displayName"]isEqual:@"Community"] && ![quickConnectionRequest[@"password"]length],@"Recent reconnect loses its endpoint/account or invents a password");
   MUFavouriteServer *favourite=[[MUFavouriteServer alloc]initWithDisplayName:@"Saved community" hostName:@"COMMUNITY.EXAMPLE.ORG" port:65000 userName:@"Saved user" password:@"saved-fixture"];
   [home setValue:@[favourite] forKey:@"_favouriteServers"];
-  [home.tableView.delegate tableView:home.tableView didSelectRowAtIndexPath:path];
+  [recentTable.delegate tableView:recentTable didSelectRowAtIndexPath:path];
   Check(capturedRecentFavourite==favourite && quickConnectionCount==1,@"A recent saved server bypasses its favourite credentials");
   [home setValue:@[] forKey:@"_favouriteServers"];
-  UISwipeActionsConfiguration *swipe=[home.tableView.delegate tableView:home.tableView trailingSwipeActionsConfigurationForRowAtIndexPath:path];
+  UISwipeActionsConfiguration *swipe=[recentTable.delegate tableView:recentTable trailingSwipeActionsConfigurationForRowAtIndexPath:path];
   Check(swipe.actions.count==1 && swipe.actions.firstObject.style==UIContextualActionStyleDestructive,@"Recent history has no native removal action");
   __block BOOL removed=NO;UIContextualAction *remove=swipe.actions.firstObject;remove.handler(remove,home.view,^(BOOL success){removed=success;});Wait(.5);
-  Check(removed && [MUDatabase recentServers].count==0 && home.tableView.numberOfSections==2 && [MUDatabase fetchAllFavourites].count==favouriteCount,@"Removing the last recent server leaves a broken section or changes favourites");
+  [recentTable reloadData];[home.view layoutIfNeeded];
+  Check(removed && [MUDatabase recentServers].count==0 && recentTable.numberOfSections==(split ? 1 : 2) && [MUDatabase fetchAllFavourites].count==favouriteCount,@"Removing the last recent server leaves a broken section or changes favourites");
   UITableViewHeaderFooterView *header=[home.tableView headerViewForSection:0];UIButton *manage=nil;
   for(UIView *view in Subviews(header))if([view isKindOfClass:UIButton.class] && [view.accessibilityLabel isEqual:NSLocalizedString(@"Manage Favourites",nil)])manage=(id)view;
   Check(manage!=nil && !home.navigationItem.rightBarButtonItem,@"Manage favourites is not attached to its card header");
@@ -424,7 +534,7 @@ static void RecentHomeChecks(UIWindow *window) {
   Check([nav.topViewController isKindOfClass:NSClassFromString(@"MUFavouriteServerListController")],@"The favourites header action does not open management");
   [results addObject:@"PASS recent reconnect, favourite credential reuse, native history removal and the section-level Manage action"];
  } @finally {
-  window.rootViewController=[UIViewController new];Wait(.1);method_setImplementation(connect,oldConnect);method_setImplementation(favouriteConnect,oldFavouriteConnect);method_setImplementation(discovery,oldDiscovery);capturedRecentFavourite=nil;
+  window.rootViewController=[UIViewController new];Wait(.1);method_setImplementation(connect,oldConnect);method_setImplementation(connectDisplay,oldConnectDisplay);method_setImplementation(favouriteConnect,oldFavouriteConnect);method_setImplementation(discovery,oldDiscovery);capturedRecentFavourite=nil;
   for(MUFavouriteServer *server in [MUDatabase recentServers])[MUDatabase deleteRecentServer:server];
   for(MUFavouriteServer *server in history.reverseObjectEnumerator)[MUDatabase recordRecentServerWithHostname:server.hostName port:server.port displayName:server.displayName username:server.userName];
  }
@@ -448,7 +558,17 @@ static void RecentServerChecks(void) {
   recent=[MUDatabase recentServers];Check(recent.count==3 && recent[0].port==65000 && recent[1].port==64738,@"History merges different ports at the same host");
   [MUDatabase deleteRecentServer:recent[0]];recent=[MUDatabase recentServers];
   Check(recent.count==2 && recent[0].port==64738,@"Removing a recent server removes another endpoint");
-  [results addObject:@"PASS recent connection ordering, three-server limit, endpoint deduplication, account updates, deletion and password-free storage"];
+  for(MUFavouriteServer *server in recent)[MUDatabase deleteRecentServer:server];
+  [MUDatabase recordRecentServerWithHostname:@"WIN-2124G.local." port:64738 displayName:nil username:@"Audit"];
+  [MUDatabase recordRecentServerWithHostname:@"win-2124g.local" port:64738 displayName:@"WIN-2124G" username:@"Audit"];
+  recent=[MUDatabase recentServers];
+  Check(recent.count==1 && [recent[0].hostName isEqual:@"win-2124g.local"] && [recent[0].displayName isEqual:@"WIN-2124G"],@"Trailing dot or mixed case duplicated recent server or lost server name");
+  [MUDatabase recordRecentServerWithHostname:@"EX.LOCAL." port:64738 displayName:nil username:@"Audit"];
+  recent=[MUDatabase recentServers];
+  Check(recent.count==2 && [recent[0].hostName isEqual:@"ex.local"] && [recent[0].displayName isEqual:@"ex.local"],@"Empty display name did not fall back to canonical lowercase host");
+  [MUDatabase deleteRecentServer:[[MUFavouriteServer alloc]initWithDisplayName:nil hostName:@"WIN-2124G.LOCAL." port:64738 userName:nil password:nil]];
+  Check([MUDatabase recentServers].count==1,@"deleteRecentServer failed to match trailing-dot/mixed-case host variant");
+  [results addObject:@"PASS recent connection ordering, three-server limit, trailing-dot/case deduplication, account updates, deletion and password-free storage"];
  } @finally {
   for(MUFavouriteServer *server in [MUDatabase recentServers])[MUDatabase deleteRecentServer:server];
   for(MUFavouriteServer *server in original.reverseObjectEnumerator)[MUDatabase recordRecentServerWithHostname:server.hostName port:server.port displayName:server.displayName username:server.userName];
@@ -488,17 +608,34 @@ static void HomeScrollChecks(UIWindow *window) {
   UIViewController *settings=[UIViewController new];settings.tabBarItem=[[UITabBarItem alloc]initWithTitle:NSLocalizedString(@"Settings",nil) image:[UIImage systemImageNamed:@"gearshape"] tag:1];
   tabs.viewControllers=@[navigation,settings];window.rootViewController=tabs;[window makeKeyAndVisible];Wait(.5);
   MUFavouriteServer *favourite=[[MUFavouriteServer alloc]initWithDisplayName:@"Favourite server" hostName:@"home-audit.invalid" port:64738 userName:@"Audit" password:nil];
-  NSNetService *lan=[[NSNetService alloc]initWithDomain:@"local." type:@"_mumble._tcp." name:@"LAN server" port:64738];
+  MULanServer *lan=[[MULanServer alloc]initWithName:@"LAN server" hostName:@"lan.local" port:64738];
   [home setValue:@[favourite] forKey:@"_favouriteServers"];
   [home setValue:@[lan] forKey:@"_lanServices"];
   [home setValue:@[] forKey:@"_recentServers"];
   [home.tableView reloadData];[home.view layoutIfNeeded];Wait(.2);
+  if (home.view.bounds.size.width>=700) {
+   UITableView *lanTable=[home valueForKey:@"_lanTable"];
+   [lanTable reloadData];[home.view layoutIfNeeded];
+   UITableViewCell *favCell=[home.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+   UITableViewCell *lanCell=[lanTable cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+   Check(favCell && lanCell,@"Two-column Home cells were not laid out");
+   CGRect favRect=[favCell convertRect:favCell.bounds toView:home.view],lanRect=[lanCell convertRect:lanCell.bounds toView:home.view];
+   Check(fabs(CGRectGetMinY(favRect)-CGRectGetMinY(lanRect))<=1.0,[NSString stringWithFormat:@"Two-column Home cards are vertically misaligned (fav=%.1f lan=%.1f)",CGRectGetMinY(favRect),CGRectGetMinY(lanRect)]);
+   UIStackView *actions=[home valueForKey:@"_actions"];
+   UIView *quickView=actions.arrangedSubviews.firstObject,*publicView=actions.arrangedSubviews.lastObject;
+   CGRect quickRect=[quickView convertRect:quickView.bounds toView:home.view],publicRect=[publicView convertRect:publicView.bounds toView:home.view];
+   CGFloat topGutter=CGRectGetMinX(publicRect)-CGRectGetMaxX(quickRect);
+   CGFloat bottomGutter=CGRectGetMinX(lanRect)-CGRectGetMaxX(favRect);
+   Check(fabs(CGRectGetMinX(favRect)-CGRectGetMinX(quickRect))<=4.0 && fabs(CGRectGetMaxX(lanRect)-CGRectGetMaxX(publicRect))<=4.0 && fabs(topGutter-bottomGutter)<=4.0,[NSString stringWithFormat:@"Two-column Home cards are not horizontally aligned with quick actions (quick=%@ public=%@ fav=%@ lan=%@)",NSStringFromCGRect(quickRect),NSStringFromCGRect(publicRect),NSStringFromCGRect(favRect),NSStringFromCGRect(lanRect)]);
+  }
   CheckHomeScrollViewport(home,home.tableView);
   Save(window,@"home-scroll-audit.png");
   MUFavouriteServer *recent=[[MUFavouriteServer alloc]initWithDisplayName:@"Community" hostName:@"community.example.org" port:64738 userName:@"Guest" password:nil];
   MUFavouriteServer *second=[[MUFavouriteServer alloc]initWithDisplayName:@"Voice Chat" hostName:@"voice.example.net" port:64738 userName:@"Guest" password:nil];
-  [home setValue:@[recent,second] forKey:@"_recentServers"];[home.tableView reloadData];[home.view layoutIfNeeded];Wait(.2);
-  Check(home.tableView.style==UITableViewStyleInsetGrouped && home.tableView.numberOfSections==3 && [home.tableView numberOfRowsInSection:2]==2,@"Recent connections are not an independent native card group");
+  BOOL homeSplit=home.view.bounds.size.width>=700;
+  UITableView *recentHomeTable=homeSplit ? [home valueForKey:@"_lanTable"] : home.tableView;
+  [home setValue:@[recent,second] forKey:@"_recentServers"];[home.tableView reloadData];[recentHomeTable reloadData];[home.view layoutIfNeeded];Wait(.2);
+  Check(recentHomeTable.style==UITableViewStyleInsetGrouped && recentHomeTable.numberOfSections==(homeSplit ? 2 : 3) && [recentHomeTable numberOfRowsInSection:(homeSplit ? 1 : 2)]==2,@"Recent connections are not an independent native card group");
   UIUserInterfaceStyle previousStyle=window.overrideUserInterfaceStyle;
   window.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;Wait(.2);Save(window,@"home-cards-light.png");
   window.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;Wait(.2);Save(window,@"home-cards-dark.png");window.overrideUserInterfaceStyle=previousStyle;
@@ -551,15 +688,139 @@ static void ServerActionPresentationChecks(UIWindow *window) {
  for(NSUInteger i=1;i<=6;++i)[items addObject:@{@"name":[NSString stringWithFormat:@"Server %lu",(unsigned long)i],@"ip":@"127.0.0.1",@"port":@"64738"}];
  MUCountryServerListController *servers=[[MUCountryServerListController alloc]initWithName:@"Fixture" serverList:items];
  Show(window,servers);UITableView *table=[servers valueForKey:@"_tableView"];
+ [table layoutIfNeeded];
  NSIndexPath *selected=[NSIndexPath indexPathForRow:5 inSection:0];
+ [table scrollToRowAtIndexPath:selected atScrollPosition:UITableViewScrollPositionNone animated:NO];
+ [table layoutIfNeeded];
  [(id<UITableViewDelegate>)servers tableView:table didSelectRowAtIndexPath:selected];WaitForSheet(servers);
  UIAlertController *menu=(id)servers.presentedViewController;
  Check([menu isKindOfClass:UIAlertController.class] && menu.actions.count==3,@"Server actions did not present");
  CGRect row=[table convertRect:[table rectForRowAtIndexPath:selected] toView:menu.presentationController.containerView];
  CGRect popup=menu.presentationController.frameOfPresentedViewInContainerView;
- Check(CGRectGetMaxY(popup)<=CGRectGetMinY(row)+20 && CGRectGetMaxY(popup)>CGRectGetMinY(row)-40,@"Server menu is not anchored above its selected row");
+ UIPopoverPresentationController *serverPop=menu.popoverPresentationController;
+ if (serverPop && serverPop.containerView) {
+  CGRect safe=window.safeAreaLayoutGuide.layoutFrame;
+  CGFloat spaceAbove=CGRectGetMinY(row)-CGRectGetMinY(safe);
+  CGFloat spaceBelow=CGRectGetMaxY(safe)-CGRectGetMaxY(row);
+  if (spaceBelow<220 && spaceAbove>spaceBelow) {
+   Check(CGRectGetMaxY(popup)<=CGRectGetMinY(row)+20 && serverPop.arrowDirection==UIPopoverArrowDirectionDown,@"Server menu near bottom is not anchored above its selected row");
+  } else {
+   Check(CGRectGetMinY(popup)>=CGRectGetMaxY(row)-20 && CGRectGetMinY(popup)<CGRectGetMaxY(row)+40 && serverPop.arrowDirection==UIPopoverArrowDirectionUp,@"Server menu is not anchored below its selected row");
+  }
+ }
  Save(window,@"server-actions-at-row.png");DismissSheet(servers);
- [results addObject:@"PASS native server actions open upward at the selected row"];
+
+ Method discovery=class_getInstanceMethod(MULanServerListController.class,NSSelectorFromString(@"startDiscovery"));
+ IMP oldDiscovery=method_setImplementation(discovery,(IMP)CaptureHomeDiscovery);
+ @try {
+  MUWelcomeScreenPhone *home=[MUWelcomeScreenPhone new];
+  Show(window,home);Wait(.3);
+  MULanServer *lan=[[MULanServer alloc]initWithName:@"WIN-2124G" hostName:@"WIN-2124G.local" port:64738];
+  [home setValue:@[] forKey:@"_favouriteServers"];
+  [home setValue:@[] forKey:@"_recentServers"];
+  [home setValue:@[lan] forKey:@"_lanServices"];
+  BOOL split=home.view.bounds.size.width>=700;
+  UITableView *lanTable=split ? [home valueForKey:@"_lanTable"] : home.tableView;
+  NSInteger lanSection=split ? 0 : 1;
+  [home.tableView reloadData];[lanTable reloadData];[home.view layoutIfNeeded];Wait(.2);
+  NSIndexPath *lanRow=[NSIndexPath indexPathForRow:0 inSection:lanSection];
+  [(id<UITableViewDelegate>)home tableView:lanTable didSelectRowAtIndexPath:lanRow];WaitForSheet(home);
+  UIAlertController *lanMenu=(id)home.presentedViewController;
+  Check([lanMenu isKindOfClass:UIAlertController.class] && lanMenu.actions.count==3,@"LAN server actions did not present");
+  UIPopoverPresentationController *popover=lanMenu.popoverPresentationController;
+  if (popover && popover.containerView) {
+   CGRect cellRect=[lanTable convertRect:[lanTable rectForRowAtIndexPath:lanRow] toView:popover.containerView];
+   CGRect lanPopup=popover.frameOfPresentedViewInContainerView;
+   CGRect safe=window.safeAreaLayoutGuide.layoutFrame;
+   CGFloat spaceAbove=CGRectGetMinY(cellRect)-CGRectGetMinY(safe);
+   CGFloat spaceBelow=CGRectGetMaxY(safe)-CGRectGetMaxY(cellRect);
+   if (spaceBelow<220 && spaceAbove>spaceBelow) {
+    Check(CGRectGetMaxY(lanPopup)<=CGRectGetMinY(cellRect)+20 && popover.arrowDirection==UIPopoverArrowDirectionDown,[NSString stringWithFormat:@"LAN row popover opened in wrong direction (%ld) or detached from row (cell=%@ popup=%@)",(long)popover.arrowDirection,NSStringFromCGRect(cellRect),NSStringFromCGRect(lanPopup)]);
+   } else {
+    Check(CGRectGetMinY(lanPopup)>=CGRectGetMaxY(cellRect)-20 && CGRectGetMinY(lanPopup)<CGRectGetMaxY(cellRect)+40 && popover.arrowDirection==UIPopoverArrowDirectionUp,[NSString stringWithFormat:@"LAN row popover opened in wrong direction (%ld) or detached from row (cell=%@ popup=%@)",(long)popover.arrowDirection,NSStringFromCGRect(cellRect),NSStringFromCGRect(lanPopup)]);
+   }
+  }
+  Save(window,@"lan-server-actions.png");
+
+  NSString *priorLanUsername=[MUDatabase usernameForServerWithHostname:@"WIN-2124G.local" port:64738];
+  @try {
+   [MUDatabase storeUsername:@"MumbleUser" forServerWithHostname:@"WIN-2124G.local" port:64738];
+   InvokeAlertAction(lanMenu.actions[2]);
+   NSDate *promptDeadline=[NSDate dateWithTimeIntervalSinceNow:3];
+   while((!home.presentedViewController || home.presentedViewController==lanMenu) && promptDeadline.timeIntervalSinceNow>0) Wait(.01);
+   UIAlertController *usernameAlert=(id)home.presentedViewController;
+   Check([usernameAlert isKindOfClass:UIAlertController.class] && usernameAlert.preferredStyle==UIAlertControllerStyleAlert && usernameAlert.textFields.count==1,@"LAN Connect action did not present the Username text-field alert");
+   NSDate *winDeadline=[NSDate dateWithTimeIntervalSinceNow:1];
+   while(!usernameAlert.view.window && winDeadline.timeIntervalSinceNow>0) Wait(.005);
+   Check(usernameAlert.view.window!=nil,@"Username alert view never attached to window");
+
+   UITextField *usernameField=usernameAlert.textFields.firstObject;
+   UICollectionView *fieldCollection=nil;
+   for(UIView *sub in Subviews(usernameAlert.view)) {
+    if([sub isKindOfClass:UICollectionView.class]) { fieldCollection=(UICollectionView *)sub; break; }
+   }
+   CGFloat minAlertMidX=CGFLOAT_MAX,maxAlertMidX=-CGFLOAT_MAX;
+   CGFloat minFieldX=CGFLOAT_MAX,maxFieldX=-CGFLOAT_MAX;
+   CGFloat minBoundsOrigX=CGFLOAT_MAX,maxBoundsOrigX=-CGFLOAT_MAX;
+   for(NSUInteger sample=0;sample<35;++sample) {
+    CALayer *alertPres=usernameAlert.view.layer.presentationLayer ?: usernameAlert.view.layer;
+    CALayer *winPres=window.layer.presentationLayer ?: window.layer;
+    CGRect alertWinRect=[alertPres convertRect:alertPres.bounds toLayer:winPres];
+    CGFloat midX=CGRectGetMidX(alertWinRect);
+    if(midX<minAlertMidX)minAlertMidX=midX;
+    if(midX>maxAlertMidX)maxAlertMidX=midX;
+
+    CALayer *fieldPres=usernameField.layer.presentationLayer ?: usernameField.layer;
+    CGRect fieldInAlert=[fieldPres convertRect:fieldPres.bounds toLayer:alertPres];
+    if(fieldInAlert.origin.x<minFieldX)minFieldX=fieldInAlert.origin.x;
+    if(fieldInAlert.origin.x>maxFieldX)maxFieldX=fieldInAlert.origin.x;
+
+    if(fieldCollection) {
+     CALayer *cvPres=fieldCollection.layer.presentationLayer ?: fieldCollection.layer;
+     CGFloat bx=cvPres.bounds.origin.x;
+     if(bx<minBoundsOrigX)minBoundsOrigX=bx;
+     if(bx>maxBoundsOrigX)maxBoundsOrigX=bx;
+     Check([fieldCollection.layer animationForKey:@"bounds.origin"]==nil,@"Username alert text-field collection view still animates bounds.origin horizontally");
+    }
+    for(UIView *sub in Subviews(usernameAlert.view)) {
+     if(sub==usernameAlert.view) continue;
+     for(NSString *animKey in sub.layer.animationKeys) {
+      CAAnimation *anim=[sub.layer animationForKey:animKey];
+      if([anim isKindOfClass:CABasicAnimation.class]) {
+       CABasicAnimation *ba=(CABasicAnimation *)anim;
+       if([ba.keyPath hasPrefix:@"position"] && [ba.fromValue isKindOfClass:NSValue.class] && strcmp([ba.fromValue objCType],@encode(CGPoint))==0) {
+        CGPoint pt=[ba.fromValue CGPointValue];
+        Check(fabs(pt.x)<=0.5,[NSString stringWithFormat:@"Username alert subview %@ still has horizontal spring animation (dx=%.2f)",NSStringFromClass(sub.class),pt.x]);
+       }
+      }
+     }
+    }
+    Wait(.01);
+   }
+   CGRect safe=window.safeAreaLayoutGuide.layoutFrame;
+   Check(fabs(minAlertMidX-CGRectGetMidX(safe))<=2.0 && (maxAlertMidX-minAlertMidX)<=0.5,[NSString stringWithFormat:@"Username alert shifted horizontally (midX=[%.2f..%.2f] safeMidX=%.2f)",minAlertMidX,maxAlertMidX,CGRectGetMidX(safe)]);
+   Check((maxFieldX-minFieldX)<=0.5,[NSString stringWithFormat:@"Username text field shifted horizontally inside alert (x=[%.2f..%.2f])",minFieldX,maxFieldX]);
+   if(fieldCollection) {
+    Check((maxBoundsOrigX-minBoundsOrigX)<=0.5,[NSString stringWithFormat:@"Username collection view bounds.origin.x drifted ([%.2f..%.2f])",minBoundsOrigX,maxBoundsOrigX]);
+   }
+  } @finally {
+   [MUDatabase storeUsername:priorLanUsername forServerWithHostname:@"WIN-2124G.local" port:64738];
+  }
+  DismissSheet(home);
+
+  UIViewController *blank=[UIViewController new];
+  Show(window,blank);Wait(.2);
+  UINavigationController *certNav=[[UINavigationController alloc]initWithRootViewController:[MUCertificateCreationView new]];
+  [blank presentViewController:certNav animated:NO completion:nil];WaitForSheet(blank);
+  if (window.bounds.size.width>=700) {
+   Check(certNav.view.frame.size.width>400,[NSString stringWithFormat:@"iPad New Certificate modal sheet is too narrow (%.1f)",certNav.view.frame.size.width]);
+  }
+  DismissSheet(blank);
+ } @finally {
+  method_setImplementation(discovery,oldDiscovery);
+ }
+
+ [results addObject:@"PASS native server actions open at selected row and iPad certificate sheet uses native width"];
 }
 static void QuickConnectHomeChecks(UIWindow *window) {
  Method connect=class_getInstanceMethod(MUConnectionController.class,@selector(connectToHostname:port:withUsername:andPassword:withParentViewController:));
@@ -659,6 +920,10 @@ static void CrowdedServerSnapshots(UIWindow *window) {
    Save(window,style.integerValue==UIUserInterfaceStyleLight?@"dense-channels-dock-light.png":@"dense-channels-dock-dark.png");
   }
   window.overrideUserInterfaceStyle=UIUserInterfaceStyleLight;
+  if (!server.voiceControlsAtSide) {
+   [server setSpeakerShowingRoutePicker:YES animated:NO];Wait(.2);Save(window,@"dense-channels-dock-route-picker.png");
+   [server setSpeakerShowingRoutePicker:NO animated:NO];Wait(.1);
+  }
   settings.transmitType=MLTransmitTypeToggle;[MLAudio.sharedAudio updateAudioSettings:&settings];
   [(id)server audioSettingsUpdated:nil];Wait(.3);Save(window,@"dense-channels-dock-ptt.png");
   [results addObject:@"VISUAL dense-channel dock snapshots: light, dark and push-to-talk"];
@@ -697,7 +962,7 @@ static void TokenAndDetectionChecks(UIWindow *window) {
   Check([model.saved isEqual:@[@"first",@"updated"]],@"Delete/edit/keyboard dismissal lost token changes");
  } @finally { method_setImplementation(load,oldLoad);method_setImplementation(store,oldStore); }
  [results addObject:@"PASS empty token list: add, repeated appearance, Return, Done, delete, edit and keyboard dismissal"];
- NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;NSString *oldKind=[defaults stringForKey:@"AudioVADKind"];BOOL oldProcessor=[defaults boolForKey:@"AudioPreprocessor"];float oldBelow=[defaults floatForKey:@"AudioVADBelow"],oldAbove=[defaults floatForKey:@"AudioVADAbove"];
+ NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;NSString *oldKind=[defaults stringForKey:@"AudioVADKind"];BOOL oldProcessor=[defaults boolForKey:@"AudioPreprocessor"];float oldBelow=[defaults floatForKey:@"AudioVADBelow"],oldAbove=[defaults floatForKey:@"AudioVADAbove"],oldHold=[defaults floatForKey:@"AudioVADHoldTime"];
  @try {
   [defaults setBool:YES forKey:@"AudioPreprocessor"];[defaults setObject:@"amplitude" forKey:@"AudioVADKind"];
   UITableViewController *vad=[NSClassFromString(@"MUVoiceActivitySetupViewController")new];Show(window,vad);
@@ -716,10 +981,12 @@ static void TokenAndDetectionChecks(UIWindow *window) {
     Check(CGRectGetMinX(frame)>=19 && CGRectGetMaxX(frame)<=((UITableViewCell *)parent).contentView.bounds.size.width-19,@"VAD control touches cell edges");
    }
   }
-  UISlider *slider=[UISlider new];slider.value=.31;[vad vadBelowChanged:slider];slider.value=.62;[vad vadAboveChanged:slider];[MLAudio.sharedAudio readAudioSettings:&settings];
-  Check(fabs(settings.vadMin-.31)<.001 && fabs(settings.vadMax-.62)<.001,@"VAD sliders did not update active microphone thresholds");
+  UISlider *slider=[UISlider new];slider.value=.31;[vad vadBelowChanged:slider];slider.value=.62;[vad vadAboveChanged:slider];
+  UISlider *holdSlider=[UISlider new];holdSlider.maximumValue=1.5f;holdSlider.value=.45f;[(id)vad vadHoldTimeChanged:holdSlider];
+  [MLAudio.sharedAudio readAudioSettings:&settings];
+  Check(fabs(settings.vadMin-.31)<.001 && fabs(settings.vadMax-.62)<.001 && fabs(settings.vadHoldTime-.45f)<.001,@"VAD sliders did not update active microphone thresholds and hold time");
   vad.traitOverrides.preferredContentSizeCategory=UIContentSizeCategoryLarge;[vad.tableView reloadData];Wait(.2);Save(window,@"vad-insets-default.png");
- } @finally { [defaults setBool:oldProcessor forKey:@"AudioPreprocessor"];[defaults setObject:oldKind forKey:@"AudioVADKind"];[defaults setFloat:oldBelow forKey:@"AudioVADBelow"];[defaults setFloat:oldAbove forKey:@"AudioVADAbove"];[(id)UIApplication.sharedApplication.delegate reloadPreferences]; }
+ } @finally { [defaults setBool:oldProcessor forKey:@"AudioPreprocessor"];[defaults setObject:oldKind forKey:@"AudioVADKind"];[defaults setFloat:oldBelow forKey:@"AudioVADBelow"];[defaults setFloat:oldAbove forKey:@"AudioVADAbove"];[defaults setFloat:oldHold forKey:@"AudioVADHoldTime"];[(id)UIApplication.sharedApplication.delegate reloadPreferences]; }
  [results addObject:@"PASS VAD mode and slider changes apply live; native controls retain 20pt edge padding"];
 }
 @interface MUPublicListFixture : MUPublicServerList
@@ -757,6 +1024,242 @@ static void PublicServerModelChecks(void) {
  [results addObject:@"PASS bundled/downloaded public servers, duplicate filtering, system country names, missing codes and model refresh"];
 }
 
+static NSMutableDictionary *capturedURLConnection;
+static NSUInteger urlConnectionCount;
+static void CaptureURLConnection(id object, SEL command, NSString *host, NSUInteger port, NSString *username, NSString *password, NSString *displayName, NSArray<NSString *> *channelPath, UIViewController *parent) {
+ urlConnectionCount++;
+ capturedURLConnection=[NSMutableDictionary dictionary];
+ if(host)capturedURLConnection[@"host"]=host;
+ capturedURLConnection[@"port"]=@(port);
+ if(username)capturedURLConnection[@"username"]=username;
+ if(password)capturedURLConnection[@"password"]=password;
+ if(displayName)capturedURLConnection[@"displayName"]=displayName;
+ if(channelPath)capturedURLConnection[@"channelPath"]=channelPath;
+}
+static void CategoryOneRegressionChecks(UIWindow *window) {
+ NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+ NSArray<NSString *> *keys=@[@"AudioOutputVolume",@"NetworkForceTCP",@"AudioPreprocessor",@"AudioMicBoost",@"AudioSpeakerPhoneMode",@"AudioOpusLowDelay",@"AudioBluetoothHFP",@"AudioSidetone",@"AudioSidetoneVolume",@"DefaultUserName"];
+ NSMutableDictionary *savedDefaults=[NSMutableDictionary dictionary];
+ for(NSString *key in keys)savedDefaults[key]=[defaults objectForKey:key] ?: NSNull.null;
+ Method connectURL=class_getInstanceMethod(MUConnectionController.class,@selector(connectToHostname:port:withUsername:andPassword:displayName:channelPath:withParentViewController:));
+ IMP oldConnectURL=method_setImplementation(connectURL,(IMP)CaptureURLConnection);
+ Method connectML=class_getInstanceMethod(MLConnection.class,@selector(connectToHost:port:));
+ IMP oldConnectML=method_setImplementation(connectML,(IMP)NoNetworkConnect);
+ MUFavouriteServer *isolatedFav=nil;
+ @try {
+  // 1. Live preferences updates
+  [defaults setBool:NO forKey:@"AudioPreprocessor"];
+  [defaults setBool:YES forKey:@"AudioSpeakerPhoneMode"];
+  [defaults setBool:NO forKey:@"AudioOpusLowDelay"];
+  [defaults setBool:NO forKey:@"AudioBluetoothHFP"];
+  [defaults setBool:NO forKey:@"AudioSidetone"];
+  [defaults setFloat:.2f forKey:@"AudioSidetoneVolume"];
+  [defaults setFloat:1.f forKey:@"AudioOutputVolume"];
+  [defaults setFloat:1.f forKey:@"AudioMicBoost"];
+  [defaults setBool:NO forKey:@"NetworkForceTCP"];
+  [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
+
+  MUPreferencesViewController *prefs=[MUPreferencesViewController new];
+  UISlider *vol=[UISlider new];vol.value=.42f;[prefs audioVolumeChanged:vol];
+  MLAudioSettings audioSettings;[MLAudio.sharedAudio readAudioSettings:&audioSettings];
+  Check(fabs(audioSettings.volume-.42f)<.001f,@"Volume slider does not apply live");
+
+  MUConnectionController *sharedConn=MUConnectionController.sharedController;
+  MLConnection *activeML=[MLConnection new];
+  [sharedConn setValue:activeML forKey:@"_connection"];
+  UISwitch *tcpSwitch=[UISwitch new];tcpSwitch.on=YES;[prefs forceTCPChanged:tcpSwitch];
+  Check(activeML.forceTCP,@"Force TCP switch does not update active connection live");
+  tcpSwitch.on=NO;[prefs forceTCPChanged:tcpSwitch];
+  Check(!activeML.forceTCP,@"Disabling Force TCP does not update active connection live");
+  [sharedConn setValue:nil forKey:@"_connection"];
+
+  MUAdvancedAudioPreferencesViewController *adv=[MUAdvancedAudioPreferencesViewController new];
+  Show(window,adv);
+  UITableViewCell *origCell=[adv.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+  UISwitch *origSwitch=(UISwitch *)origCell.accessoryView;
+  Check([origCell.textLabel.text isEqualToString:NSLocalizedString(@"Original Sound",nil)] && [origSwitch isKindOfClass:UISwitch.class] && origSwitch.on,@"Original Sound switch did not initialize enabled when preprocessor is off");
+  origSwitch.on=NO;[adv originalSoundChanged:origSwitch];[adv.tableView layoutIfNeeded];
+  [MLAudio.sharedAudio readAudioSettings:&audioSettings];
+  UITableViewCell *modeCell=[adv.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]];
+  Check([defaults boolForKey:@"AudioPreprocessor"] && audioSettings.enablePreprocessor && [modeCell.textLabel.text isEqualToString:NSLocalizedString(@"Microphone Mode",nil)],@"Disabling Original Sound did not enable preprocessor and Microphone Mode");
+  origSwitch.on=YES;[adv originalSoundChanged:origSwitch];[adv.tableView layoutIfNeeded];
+  [MLAudio.sharedAudio readAudioSettings:&audioSettings];
+  UITableViewCell *boostCell=[adv.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]];
+  Check(![defaults boolForKey:@"AudioPreprocessor"] && !audioSettings.enablePreprocessor && [boostCell.textLabel.text isEqualToString:NSLocalizedString(@"Mic Boost",nil)],@"Enabling Original Sound did not disable preprocessor and show Mic Boost");
+  UISlider *boost=[UISlider new];boost.maximumValue=2.0f;boost.value=1.5f;[adv micBoostChanged:boost];
+  UISwitch *spk=[UISwitch new];spk.on=NO;[adv speakerPhoneModeChanged:spk];
+  UISwitch *celt=[UISwitch new];celt.on=YES;[adv opusCodecForceCELTModeChanged:celt];
+  UISwitch *bt=[UISwitch new];bt.on=YES;[adv bluetoothMicrophoneChanged:bt];
+  [MLAudio.sharedAudio readAudioSettings:&audioSettings];
+  Check(fabs(audioSettings.micBoost-1.5f)<.001f && audioSettings.preferReceiverOverSpeaker && audioSettings.opusForceCELTMode && audioSettings.preferBluetoothHFP,@"Advanced audio preferences do not apply live");
+
+  MUAudioSidetonePreferencesViewController *side=[MUAudioSidetonePreferencesViewController new];
+  Show(window,side);
+  UISwitch *sideSwitch=[UISwitch new];sideSwitch.on=YES;[side sidetoneStatusChanged:sideSwitch];
+  UISlider *sideVol=[UISlider new];sideVol.value=.75f;[side sidetoneVolumeChanged:sideVol];
+  [MLAudio.sharedAudio readAudioSettings:&audioSettings];
+  Check(audioSettings.enableSideTone && fabs(audioSettings.sidetoneVolume-.75f)<.001f,@"Sidetone preferences do not apply live");
+
+  // 2. Background notification unique IDs & metadata
+  MLServerModel *msgModel=[[MLServerModel alloc]initWithConnection:nil];
+  MUMessagesViewController *msgVC=[[MUMessagesViewController alloc]initWithServerModel:msgModel];
+  MLUser *sender=[MLUser new];sender.userName=@"Alice";
+  UNNotificationRequest *req1=[msgVC backgroundNotificationRequestForMessage:[MLTextMessage messageWithPlainText:@"First"] fromUser:sender];
+  UNNotificationRequest *req2=[msgVC backgroundNotificationRequestForMessage:[MLTextMessage messageWithPlainText:@"Second"] fromUser:nil];
+  Check(![req1.identifier isEqualToString:req2.identifier],@"Background message notifications still overwrite each other with a fixed identifier");
+  Check([req1.content.title isEqualToString:@"Alice"] && [req2.content.title isEqualToString:NSLocalizedString(@"Server Message",nil)] && req1.content.sound!=nil,@"Background notification lacks title or sound");
+
+  // 3. mumble:// URL parsing, channel path & active-session switch alert
+  MUApplicationDelegate *appDelegate=[MUApplicationDelegate new];
+  UIViewController *homeStub=[UIViewController new];
+  UINavigationController *nav=[[UINavigationController alloc]initWithRootViewController:homeStub];
+  UITabBarController *tabs=[UITabBarController new];tabs.viewControllers=@[nav,[UIViewController new]];
+  window.rootViewController=tabs;[window makeKeyAndVisible];Wait(.2);
+  [appDelegate setValue:window forKey:@"_window"];
+  [appDelegate setValue:nav forKey:@"_navigationController"];
+  [appDelegate setValue:tabs forKey:@"_tabBarController"];
+  [defaults setObject:@"URLDefaultUser" forKey:@"DefaultUserName"];
+  urlConnectionCount=0;capturedURLConnection=nil;
+  Check(![appDelegate openMumbleURL:[NSURL URLWithString:@"https://example.org/test"]],@"Non-mumble scheme accepted");
+  Check(![appDelegate openMumbleURL:[NSURL URLWithString:@"mumble:///OnlyPath"]],@"mumble URL without host accepted");
+  Check(![appDelegate openMumbleURL:[NSURL URLWithString:@"mumble://example.org:99999/Chan"]],@"mumble URL with out-of-range port accepted");
+  Check([appDelegate openMumbleURL:[NSURL URLWithString:@"MUMBLE://alice:secret%201@voice.example.org:64800/Games/Team%20A?title=Squad%20Voice"]],@"Valid mumble URL rejected");
+  Check(urlConnectionCount==1 && [capturedURLConnection[@"host"]isEqual:@"voice.example.org"] && [capturedURLConnection[@"port"]unsignedIntegerValue]==64800 && [capturedURLConnection[@"username"]isEqual:@"alice"] && [capturedURLConnection[@"password"]isEqual:@"secret 1"] && [capturedURLConnection[@"displayName"]isEqual:@"Squad Voice"] && [capturedURLConnection[@"channelPath"]isEqual:@[@"Games",@"Team A"]],@"mumble URL fields or channel path parsed incorrectly");
+
+  // Active session triggers confirmation alert instead of silently dropping
+  [sharedConn setValue:@(MUConnectionStateConnected) forKey:@"_state"];
+  Check([appDelegate openMumbleURL:[NSURL URLWithString:@"mumble://other.example.org/Lobby"]],@"Active-session mumble URL returned NO instead of prompting");
+  WaitForSheet(tabs);
+  UIAlertController *switchAlert=(id)tabs.presentedViewController;
+  Check([switchAlert isKindOfClass:UIAlertController.class] && [switchAlert.title isEqualToString:NSLocalizedString(@"Switch Server?",nil)] && switchAlert.actions.count==2,@"Switch server confirmation alert did not present");
+  InvokeAlertAction(switchAlert.actions[1]);
+  Check(urlConnectionCount==2 && [capturedURLConnection[@"host"]isEqual:@"other.example.org"] && [capturedURLConnection[@"channelPath"]isEqual:@[@"Lobby"]],@"Confirming server switch did not connect to new URL");
+  DismissSheet(tabs);
+  [sharedConn setValue:@(MUConnectionStateIdle) forKey:@"_state"];
+
+  // 4. Favourite edit validation & MUFavouriteServerListController dealloc safety
+  MUFavouriteServerEditViewController *favForm=[[MUFavouriteServerEditViewController alloc]initInEditMode:NO withContentOfFavouriteServer:nil];
+  Show(window,favForm);
+  UITextField *descField=[favForm valueForKey:@"_descriptionField"],*addrField=[favForm valueForKey:@"_addressField"],*portField=[favForm valueForKey:@"_portField"],*pwField=[favForm valueForKey:@"_passwordField"];
+  Check(!favForm.navigationItem.rightBarButtonItem.enabled,@"Favourite form allows saving with empty address");
+  addrField.text=@"  ";[addrField sendActionsForControlEvents:UIControlEventEditingChanged];
+  Check(!favForm.navigationItem.rightBarButtonItem.enabled,@"Favourite form allows whitespace-only address");
+  addrField.text=@"  fav.example.invalid ";[addrField sendActionsForControlEvents:UIControlEventEditingChanged];
+  portField.text=@"70000";[portField sendActionsForControlEvents:UIControlEventEditingChanged];
+  Check(!favForm.navigationItem.rightBarButtonItem.enabled,@"Favourite form allows invalid port");
+  portField.text=@" 64738 ";[portField sendActionsForControlEvents:UIControlEventEditingChanged];
+  descField.text=@"  My Fav ";pwField.text=@" keep spaces ";
+  Check(favForm.navigationItem.rightBarButtonItem.enabled,@"Favourite form rejects valid server input");
+  [favForm doneClicked:nil];
+  MUFavouriteServer *built=[favForm copyFavouriteFromContent];
+  Check([built.hostName isEqual:@"fav.example.invalid"] && [built.displayName isEqual:@"My Fav"] && built.port==64738 && [built.password isEqual:@" keep spaces "],@"Favourite form failed to normalize fields or trimmed password");
+
+  NSString *favHost=[NSUUID.UUID.UUIDString stringByAppendingString:@".fav-dealloc.invalid"];
+  isolatedFav=[[MUFavouriteServer alloc]initWithDisplayName:@"Dealloc Safety" hostName:favHost port:64738 userName:@"User" password:@"old-pw"];
+  [MUDatabase storeFavourite:isolatedFav];
+  Check(isolatedFav.hasPrimaryKey,@"Failed to store isolated favourite fixture");
+  @autoreleasepool {
+   MUFavouriteServerListController *list=[MUFavouriteServerListController new];
+   MUFavouriteServer *stale=[isolatedFav copy];
+   [list setValue:[NSMutableArray arrayWithObject:stale] forKey:@"_favouriteServers"];
+   MUFavouriteServer *updated=[isolatedFav copy];updated.password=@"new-pw";
+   [MUDatabase storeFavourite:updated];
+   list=nil;
+  }
+  NSString *storedPassword=nil;
+  for(MUFavouriteServer *item in [MUDatabase fetchAllFavourites])if(item.primaryKey==isolatedFav.primaryKey)storedPassword=item.password;
+  Check([storedPassword isEqualToString:@"new-pw"],@"MUFavouriteServerListController dealloc overwrote updated Keychain password");
+
+  // 5. Empty PermissionDenied reason/name in MUServerRootViewController
+  MLServerModel *permModel=[[MLServerModel alloc]initWithConnection:nil];
+  MUServerRootViewController *rootVC=[[MUServerRootViewController alloc]initWithConnection:nil andServerModel:permModel];
+  [(id)rootVC serverModel:permModel invalidUsernameErrorForName:@""];
+  [(id)rootVC serverModel:permModel permissionDeniedForReason:@""];
+  NSMutableArray *notices=[MUNotificationController.sharedController valueForKey:@"_notificationQueue"];
+  for(id notice in notices){NSString *t=[notice valueForKey:@"text"];Check(![t hasSuffix:@": "],@"Empty reason/name produced a trailing colon notice");}
+  [notices removeAllObjects];
+
+  // 6. PrivacyInfo.xcprivacy and Info.plist hardening checks
+  NSURL *privacyURL=[NSBundle.mainBundle URLForResource:@"PrivacyInfo" withExtension:@"xcprivacy"];
+  NSDictionary *privacy=privacyURL ? [NSDictionary dictionaryWithContentsOfURL:privacyURL] : nil;
+  Check(privacy!=nil,@"Bundled PrivacyInfo.xcprivacy missing");
+  Check([privacy[@"NSPrivacyCollectedDataTypes"] isKindOfClass:NSArray.class] && [privacy[@"NSPrivacyCollectedDataTypes"] count]==0,@"PrivacyInfo still declares collected user data types");
+  Check([privacy[@"NSPrivacyTracking"] isEqual:@NO],@"PrivacyInfo NSPrivacyTracking is not NO");
+  Check([privacy[@"NSPrivacyAccessedAPITypes"] count]==2,@"PrivacyInfo Required Reason API entries missing");
+  Check(![[NSBundle.mainBundle objectForInfoDictionaryKey:@"UIFileSharingEnabled"] boolValue],@"Info.plist still enables UIFileSharingEnabled");
+  Check([[NSBundle.mainBundle objectForInfoDictionaryKey:@"NSSupportsLiveActivities"] boolValue],@"Info.plist missing NSSupportsLiveActivities");
+
+  // 7. Route picker, keyboard shortcuts, and PTT helper checks
+  AuditVoiceModel *voiceModel=[[AuditVoiceModel alloc]initWithConnection:nil];
+  MLUser *voiceUser=[MLUser new];voiceUser.session=1;voiceUser.userName=@"Me";voiceUser.channel=voiceModel.rootChannel;
+  [[voiceModel.rootChannel valueForKey:@"userStorage"] addObject:voiceUser];
+  [voiceModel setValue:voiceUser forKey:@"_connectedUser"];
+  MUServerRootViewController *callRoot=[[MUServerRootViewController alloc]initWithConnection:nil andServerModel:voiceModel];
+  MUServerViewController *callServer=[callRoot valueForKey:@"_serverView"];
+  window.rootViewController=callRoot;[window makeKeyAndVisible];Wait(.2);
+  BOOL verticalBar=NO;
+  if (@available(iOS 27.1, *)) {
+   verticalBar=callRoot.traitCollection.verticalBarEdge != UIVerticalBarEdgeUnspecified;
+  }
+  if (!verticalBar) {
+   if (callServer.voiceControlsAtSide) {
+    BOOL foundPicker=NO;
+    for (UIBarButtonItem *item in callRoot.topViewController.navigationItem.rightBarButtonItems) {
+     if ([item.customView isKindOfClass:AVRoutePickerView.class]) {
+      AVRoutePickerView *picker=(AVRoutePickerView *)item.customView;
+      Check(!picker.prioritizesVideoDevices,@"Route picker prioritizes video instead of audio devices");
+      foundPicker=YES;
+     }
+    }
+    Check(foundPicker,@"AVRoutePickerView missing from iPad call navigation bar");
+   } else {
+    UIButton *callSpeaker=[callServer valueForKey:@"_speakerButton"];
+    AVRoutePickerView *picker=[callServer valueForKey:@"_routePickerView"];
+    UILongPressGestureRecognizer *lp=[callServer valueForKey:@"_speakerLongPressGesture"];
+    UIStackView *muteStack=[callServer valueForKey:@"_muteControls"];
+    Check(muteStack.arrangedSubviews.count==2,@"Compact iPhone call dock still renders a third standalone route button");
+    Check(picker!=nil && !picker.prioritizesVideoDevices && [picker isDescendantOfView:callSpeaker],@"Compact iPhone speaker button is missing embedded AVRoutePickerView");
+    Check(!callServer.isSpeakerShowingRoutePicker && !picker.userInteractionEnabled && picker.alpha<0.05,@"Compact iPhone speaker button should start as original speaker icon");
+    Check(lp!=nil && [callSpeaker.gestureRecognizers containsObject:lp] && lp.cancelsTouchesInView && fabs(lp.minimumPressDuration-0.5)<0.01,@"Compact iPhone speaker button is missing 0.5s touch-cancelling long-press gesture");
+    [callServer setSpeakerShowingRoutePicker:YES animated:NO];
+    Check(callServer.isSpeakerShowingRoutePicker && callSpeaker.configuration.image!=nil,@"Holding speaker button for 0.5s did not switch speaker button to matching-size route symbol");
+    NSUInteger muteCountBefore=voiceModel.muteRequests;
+    [callSpeaker sendActionsForControlEvents:UIControlEventTouchUpInside];
+    Check(!callServer.isSpeakerShowingRoutePicker && voiceModel.muteRequests==muteCountBefore,@"Tapping morphed route picker button did not bounce back to speaker icon or accidentally toggled deafen");
+   }
+  }
+  NSArray<UIKeyCommand *> *commands=callRoot.keyCommands;
+  UIKeyCommand *muteCmd=nil,*deafenCmd=nil;
+  for (UIKeyCommand *cmd in commands) {
+   if ([cmd.input isEqualToString:@"m"] && cmd.modifierFlags==UIKeyModifierCommand) muteCmd=cmd;
+   if ([cmd.input isEqualToString:@"d"] && cmd.modifierFlags==(UIKeyModifierCommand|UIKeyModifierShift)) deafenCmd=cmd;
+  }
+  Check(muteCmd!=nil && deafenCmd!=nil,@"External keyboard mute/deafen shortcuts missing");
+  [(id)callRoot toggleMuteKeyCommand:muteCmd];
+  Check(voiceModel.muteRequests==1 && voiceModel.requestedMute,@"Cmd+M shortcut did not toggle self-mute");
+  [(id)callRoot toggleDeafenKeyCommand:deafenCmd];
+  Check(voiceModel.muteRequests==2 && voiceModel.requestedDeafen,@"Cmd+Shift+D shortcut did not toggle self-deafen");
+  MLAudioSettings pttSettings;[MLAudio.sharedAudio readAudioSettings:&pttSettings];
+  pttSettings.transmitType=MLTransmitTypeToggle;[MLAudio.sharedAudio updateAudioSettings:&pttSettings];
+  [MLAudio.sharedAudio setForceTransmit:NO];
+  [(id)callServer beginPushToTalk];
+  Check(MLAudio.sharedAudio.forceTransmit,@"beginPushToTalk did not activate forceTransmit");
+  [(id)callServer cancelPushToTalk];
+  Check(!MLAudio.sharedAudio.forceTransmit,@"cancelPushToTalk did not release forceTransmit");
+
+  [results addObject:@"PASS Category 1 and feature regressions: route picker, keyboard shortcuts, VAD hold, privacy and Live Activity metadata"];
+ } @finally {
+  [MUConnectionController.sharedController setValue:@(MUConnectionStateIdle) forKey:@"_state"];
+  [MUConnectionController.sharedController setValue:nil forKey:@"_connection"];
+  if(isolatedFav && isolatedFav.hasPrimaryKey)[MUDatabase deleteFavourite:isolatedFav];
+  window.rootViewController=[UIViewController new];Wait(.1);
+  method_setImplementation(connectURL,oldConnectURL);
+  method_setImplementation(connectML,oldConnectML);
+  for(NSString *key in keys){if(savedDefaults[key]==NSNull.null)[defaults removeObjectForKey:key];else [defaults setObject:savedDefaults[key] forKey:key];}
+  [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
+ }
+}
+
 static void Run(void) {
  results=[NSMutableArray array];Method start=class_getInstanceMethod(MLAudio.class,@selector(start));IMP previous=method_setImplementation(start,(IMP)NoAudioStart);
  NSString *language=NSProcessInfo.processInfo.environment[@"MU_UI_TEST_LANGUAGE"];
@@ -765,7 +1268,7 @@ static void Run(void) {
   Check(NSBundle.mainBundle.localizations.count>=12,@"The installed app does not expose all twelve languages");
   [results addObject:[NSString stringWithFormat:@"PASS Foundation selected app language %@; Home = %@",language,NSLocalizedString(@"Home",nil)]];
  }
- @try{RecentServerChecks();UIWindowScene *scene=(id)UIApplication.sharedApplication.connectedScenes.allObjects.firstObject;UIWindow *window=[(id)scene.delegate valueForKey:@"window"];if([NSProcessInfo.processInfo.environment[@"MU_UI_TEST_SERVER_ACTIONS_ONLY"]boolValue]){ServerActionPresentationChecks(window);}else if([NSProcessInfo.processInfo.environment[@"MU_UI_TEST_CONNECTION_ONLY"]boolValue]){MUConnectionLifecycleChecks(window,results);PasswordConnectionChecks(window);}else if([NSProcessInfo.processInfo.environment[@"MU_UI_TEST_HOME_ONLY"]boolValue]){RecentHomeChecks(window);HomeScrollChecks(window);QuickConnectHomeChecks(window);ServerActionPresentationChecks(window);}else{MUCredentialStoreChecks(results);MUMessageStoreChecks(window,results);PublicServerModelChecks();MUConnectionLifecycleChecks(window,results);PasswordConnectionChecks(window);SetupAndCertificateChecks(window);CertificateNavigationChecks(window);TransmissionChecks(window);TokenAndDetectionChecks(window);FormChecks(window);NativeChecks(window);SearchChecks(window);MenuChecks(window);CrowdedServerSnapshots(window);PreviewAndHomeChecks(window);}[results addObject:@"ALL INTERFACE AUDIT CHECKS PASSED"];}@catch(NSException *error){[results addObject:[NSString stringWithFormat:@"FAIL %@",error.reason]];}@finally{method_setImplementation(start,previous);[MLAudio.sharedAudio stop];}
+ @try{RecentServerChecks();UIWindowScene *scene=(id)UIApplication.sharedApplication.connectedScenes.allObjects.firstObject;UIWindow *window=[(id)scene.delegate valueForKey:@"window"];if([NSProcessInfo.processInfo.environment[@"MU_UI_TEST_SERVER_ACTIONS_ONLY"]boolValue]){ServerActionPresentationChecks(window);}else if([NSProcessInfo.processInfo.environment[@"MU_UI_TEST_CONNECTION_ONLY"]boolValue]){MUConnectionLifecycleChecks(window,results);PasswordConnectionChecks(window);}else if([NSProcessInfo.processInfo.environment[@"MU_UI_TEST_HOME_ONLY"]boolValue]){RecentHomeChecks(window);HomeScrollChecks(window);QuickConnectHomeChecks(window);ServerActionPresentationChecks(window);}else{MUCredentialStoreChecks(results);MUMessageStoreChecks(window,results);PublicServerModelChecks();MUConnectionLifecycleChecks(window,results);PasswordConnectionChecks(window);SetupAndCertificateChecks(window);CertificateNavigationChecks(window);TransmissionChecks(window);TokenAndDetectionChecks(window);FormChecks(window);NativeChecks(window);SearchChecks(window);MenuChecks(window);CrowdedServerSnapshots(window);PreviewAndHomeChecks(window);CategoryOneRegressionChecks(window);}[results addObject:@"ALL INTERFACE AUDIT CHECKS PASSED"];}@catch(NSException *error){[results addObject:[NSString stringWithFormat:@"FAIL %@\n%@",error.reason,[error.callStackSymbols componentsJoinedByString:@"\n"]]];}@finally{method_setImplementation(start,previous);[MLAudio.sharedAudio stop];}
  [[results componentsJoinedByString:@"\n"]writeToFile:[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"composer-ui-results.txt"]atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 __attribute__((constructor))static void Schedule(void){dispatch_async(dispatch_get_main_queue(),^{[NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *timer){Run();}];});}

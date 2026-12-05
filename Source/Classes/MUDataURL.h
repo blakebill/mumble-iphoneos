@@ -4,5 +4,4 @@
 
 @interface MUDataURL : NSObject
 + (NSData *) dataFromDataURL:(NSString *)dataURL;
-+ (UIImage *) imageFromDataURL:(NSString *)dataURL;
 @end

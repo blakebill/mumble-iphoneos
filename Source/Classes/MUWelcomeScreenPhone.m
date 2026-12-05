@@ -21,9 +21,9 @@ static BOOL MUHomeServerRowsEqual(NSArray<MUFavouriteServer *> *left, NSArray<MU
     }
     return YES;
 }
-static NSArray *MUHomeLANRows(NSArray<NSNetService *> *services) {
+static NSArray *MUHomeLANRows(NSArray<MULanServer *> *services) {
     NSMutableArray *rows=[NSMutableArray arrayWithCapacity:services.count];
-    for(NSNetService *service in services)[rows addObject:@[service.name ?: @"",service.hostName ?: @"",@(service.port)]];
+    for(MULanServer *service in services)[rows addObject:@[service.name ?: @"",service.hostName ?: @"",@(service.port)]];
     return rows;
 }
 
@@ -67,7 +67,8 @@ static NSArray *MUHomeLANRows(NSArray<NSNetService *> *services) {
             [labels.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor],
             [labels.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
             [labels.topAnchor constraintEqualToAnchor:margins.topAnchor],
-            [labels.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor]
+            [labels.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
+            [labels.heightAnchor constraintGreaterThanOrEqualToConstant:44]
         ]];
         [self registerForTraitChanges:@[UITraitPreferredContentSizeCategory.class] withHandler:^(__kindof MUHomeSectionHeader *header, UITraitCollection *previousTraits) {
             [header updateLayoutForTextSize];
@@ -99,7 +100,7 @@ static NSArray *MUHomeLANRows(NSArray<NSNetService *> *services) {
 @interface MUWelcomeScreenPhone () <UITableViewDataSource, UITableViewDelegate> {
     NSArray<MUFavouriteServer *> *_favouriteServers;
     NSArray<MUFavouriteServer *> *_recentServers;
-    NSArray<NSNetService *> *_lanServices;
+    NSArray<MULanServer *> *_lanServices;
     MULanServerListController *_lanDiscovery;
     UITableView *_lanTable;
     NSLayoutConstraint *_singleColumnTrailing, *_splitColumnTrailing;
@@ -184,27 +185,38 @@ typedef NS_ENUM(NSInteger, MUHomeList) {
     }
     self.tableView = favourites;
     _singleColumnTrailing = [favourites.trailingAnchor constraintEqualToAnchor:lists.trailingAnchor];
-    _splitColumnTrailing = [favourites.trailingAnchor constraintEqualToAnchor:lists.centerXAnchor constant:-6];
+    _splitColumnTrailing = [favourites.trailingAnchor constraintEqualToAnchor:lists.centerXAnchor];
     [NSLayoutConstraint activateConstraints:@[
         [favourites.leadingAnchor constraintEqualToAnchor:lists.leadingAnchor],
         _singleColumnTrailing,
-        [lan.leadingAnchor constraintEqualToAnchor:lists.centerXAnchor constant:6],
+        [lan.leadingAnchor constraintEqualToAnchor:lists.centerXAnchor],
         [lan.trailingAnchor constraintEqualToAnchor:lists.trailingAnchor]
     ]];
     lan.hidden = YES;
     [root addSubview:lists];
 
     UILayoutGuide *safe = root.safeAreaLayoutGuide;
+    UILayoutGuide *contentGuide = [UILayoutGuide new];
+    [root addLayoutGuide:contentGuide];
+    NSLayoutConstraint *contentWidth = [contentGuide.widthAnchor constraintEqualToAnchor:safe.widthAnchor];
+    contentWidth.priority = UILayoutPriorityDefaultHigh;
     _actionsHeight = [actions.heightAnchor constraintEqualToConstant:76];
     [NSLayoutConstraint activateConstraints:@[
-        [actions.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
-        [actions.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
-        [actions.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-20],
+        [contentGuide.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [contentGuide.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor],
+        [contentGuide.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor],
+        [contentGuide.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [contentGuide.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+        [contentGuide.widthAnchor constraintLessThanOrEqualToConstant:1040],
+        contentWidth,
+        [actions.topAnchor constraintEqualToAnchor:contentGuide.topAnchor constant:8],
+        [actions.leadingAnchor constraintEqualToAnchor:contentGuide.leadingAnchor constant:20],
+        [actions.trailingAnchor constraintEqualToAnchor:contentGuide.trailingAnchor constant:-20],
         _actionsHeight,
         [lists.topAnchor constraintEqualToAnchor:actions.bottomAnchor constant:8],
-        [lists.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [lists.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [lists.bottomAnchor constraintEqualToAnchor:root.bottomAnchor]
+        [lists.leadingAnchor constraintEqualToAnchor:contentGuide.leadingAnchor],
+        [lists.trailingAnchor constraintEqualToAnchor:contentGuide.trailingAnchor],
+        [lists.bottomAnchor constraintEqualToAnchor:contentGuide.bottomAnchor]
     ]];
 }
 
@@ -291,9 +303,12 @@ typedef NS_ENUM(NSInteger, MUHomeList) {
 
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
+    BOOL split = self.view.bounds.size.width >= MUHomeSplitWidth;
+    CGFloat targetSpacing = split ? 16 : 12;
+    if (_actions.spacing != targetSpacing) _actions.spacing = targetSpacing;
     // Both are top-level destinations. Keep their labels readable in narrow
     // windows and at accessibility sizes without nesting one inside a server list.
-    CGFloat availableWidth = MAX(1, self.view.safeAreaLayoutGuide.layoutFrame.size.width - 40);
+    CGFloat availableWidth = MAX(1, MIN(1040, self.view.safeAreaLayoutGuide.layoutFrame.size.width) - 40);
     CGFloat minimumCardWidth = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledValueForValue:168 compatibleWithTraitCollection:self.traitCollection];
     BOOL fitsAcross = availableWidth >= minimumCardWidth * _actions.arrangedSubviews.count + _actions.spacing * (_actions.arrangedSubviews.count - 1);
     UILayoutConstraintAxis axis = !fitsAcross || UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
@@ -303,7 +318,8 @@ typedef NS_ENUM(NSInteger, MUHomeList) {
     for (UIButton *button in _actions.arrangedSubviews) buttonHeight = MAX(buttonHeight, ceil([button sizeThatFits:CGSizeMake(buttonWidth, CGFLOAT_MAX)].height));
     CGFloat actionsHeight = axis == UILayoutConstraintAxisVertical ? buttonHeight * _actions.arrangedSubviews.count + _actions.spacing * (_actions.arrangedSubviews.count - 1) : buttonHeight;
     if (_actionsHeight.constant != actionsHeight) _actionsHeight.constant = actionsHeight;
-    BOOL split = self.view.bounds.size.width >= MUHomeSplitWidth;
+    self.tableView.directionalLayoutMargins = split ? NSDirectionalEdgeInsetsMake(0, 20, 0, 8) : NSDirectionalEdgeInsetsMake(0, 20, 0, 20);
+    _lanTable.directionalLayoutMargins = split ? NSDirectionalEdgeInsetsMake(0, 8, 0, 20) : NSDirectionalEdgeInsetsMake(0, 20, 0, 20);
     if (split == _twoColumns) return;
     _twoColumns = split;
     if (split) {
@@ -561,9 +577,9 @@ typedef NS_ENUM(NSInteger, MUHomeList) {
     } else {
         empty = _lanServices.count == 0;
         if (!empty) {
-            NSNetService *server = _lanServices[indexPath.row];
+            MULanServer *server = _lanServices[indexPath.row];
             content.text = server.name;
-            content.secondaryText = server.hostName.length ? [self addressForHostname:server.hostName port:server.port] : NSLocalizedString(@"Resolving…", nil);
+            content.secondaryText = server.hostName.length ? [self addressForHostname:server.hostName port:(NSUInteger)server.port] : NSLocalizedString(@"Resolving…", nil);
         } else {
             content.text = _lanDiscoveryFailed ? NSLocalizedString(@"LAN discovery unavailable", nil) : NSLocalizedString(@"No LAN servers found", nil);
         }
@@ -592,14 +608,18 @@ typedef NS_ENUM(NSInteger, MUHomeList) {
             break;
         case MUHomeListRecent: {
             MUFavouriteServer *recent = _recentServers[indexPath.row];
+            NSString *recentHost = [recent.hostName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            while (recentHost.length > 1 && [recentHost hasSuffix:@"."]) recentHost = [recentHost substringToIndex:recentHost.length - 1];
             for (MUFavouriteServer *favourite in _favouriteServers) {
-                if (favourite.port == recent.port && [favourite.hostName caseInsensitiveCompare:recent.hostName] == NSOrderedSame) {
+                NSString *favHost = [favourite.hostName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                while (favHost.length > 1 && [favHost hasSuffix:@"."]) favHost = [favHost substringToIndex:favHost.length - 1];
+                if (favourite.port == recent.port && [favHost caseInsensitiveCompare:recentHost] == NSOrderedSame) {
                     [[MUConnectionController sharedController] connectToFavouriteServer:favourite withParentViewController:self];
                     return;
                 }
             }
             NSString *username = recent.userName.length ? recent.userName : [NSUserDefaults.standardUserDefaults stringForKey:@"DefaultUserName"];
-            [[MUConnectionController sharedController] connectToHostname:recent.hostName port:recent.port withUsername:username andPassword:nil withParentViewController:self];
+            [[MUConnectionController sharedController] connectToHostname:recent.hostName port:recent.port withUsername:username andPassword:nil displayName:recent.displayName channelPath:nil withParentViewController:self];
             break;
         }
     }

@@ -9,7 +9,7 @@ static NSArray *FindValidParentsForCert(SecCertificateRef cert);
 static NSDictionary *GetAttrsForCert(SecCertificateRef cert);
 static BOOL CertIsSelfSignedAndValid(SecCertificateRef cert);
 static NSArray *BuildCertChainFromCert(SecCertificateRef cert);
-static NSArray *BuildCertChainFromCertInternal(SecCertificateRef cert, BOOL *isFullChain);
+static NSArray *BuildCertChainFromCertInternal(SecCertificateRef cert, NSMutableSet<NSData *> *visited, BOOL *isFullChain);
 
 // Finds any certificates in the valid parents of the `cert' certificate.
 // A valid parent is a parent that:
@@ -98,25 +98,22 @@ static BOOL CertIsSelfSignedAndValid(SecCertificateRef cert) {
 // BuildCertChainFromCert attempts to build a full certificate chain
 // starting from `cert'.
 static NSArray *BuildCertChainFromCert(SecCertificateRef cert) {
-    return BuildCertChainFromCertInternal(cert, NULL);
+    NSMutableSet<NSData *> *visited = [NSMutableSet set];
+    return BuildCertChainFromCertInternal(cert, visited, NULL);
 }
 
-// BuildCertChainFromCertInternal is an internal helper function for recursively
-// finding a valid certificate chain starting from `cert'.
-//
-// The function will recurse until a full chain is found, or no full chain was
-// available to be built. (In both cases, the BuildCertChainFromCertInternal
-// function returns a nil NSArray to signal to the caller that further chain
-// construction is impossible.)
-//
-// If a full chain is found, the `isFullChain' parameter will be set to YES, and
-// the function will return nil as described above.
-//
-// Once a full chain has been found, all recursive invocations of the function will
-// return a certificate chain starting at whichever certificate they were invoked
-// with, resulting in a full certificate chain being available in the outermost
-// invocation.
-static NSArray *BuildCertChainFromCertInternal(SecCertificateRef cert, BOOL *isFullChain) {
+static NSArray *BuildCertChainFromCertInternal(SecCertificateRef cert, NSMutableSet<NSData *> *visited, BOOL *isFullChain) {
+    if (!cert || visited.count >= 16) {
+        if (isFullChain) *isFullChain = NO;
+        return nil;
+    }
+    NSData *certData = CFBridgingRelease(SecCertificateCopyData(cert));
+    if (!certData.length || [visited containsObject:certData]) {
+        if (isFullChain) *isFullChain = NO;
+        return nil;
+    }
+    [visited addObject:certData];
+
     // When we reach a root certificate, return nil and set isFullChain = YES.
     if (CertIsSelfSignedAndValid(cert)) {
         if (isFullChain)
@@ -132,7 +129,7 @@ static NSArray *BuildCertChainFromCertInternal(SecCertificateRef cert, BOOL *isF
         SecCertificateRef parent = (__bridge SecCertificateRef)obj;
 
         BOOL isFull = NO;
-        NSArray *allParents = BuildCertChainFromCertInternal(parent, &isFull);
+        NSArray *allParents = BuildCertChainFromCertInternal(parent, visited, &isFull);
         if (isFullChain)
             *isFullChain = isFull;
 
@@ -141,13 +138,14 @@ static NSArray *BuildCertChainFromCertInternal(SecCertificateRef cert, BOOL *isF
             return [NSArray arrayWithObject:(__bridge id)parent];
         // Or a regular intermediate?
         } else if (isFull && [allParents count] > 0) {
-            NSMutableArray *parents = [[NSMutableArray alloc] init];
-            [parents addObject:(__bridge id)parent];
-            [parents addObjectsFromArray:allParents];
-            return parents;
+            NSMutableArray *chain = [[NSMutableArray alloc] init];
+            [chain addObject:(__bridge id)parent];
+            [chain addObjectsFromArray:allParents];
+            return chain;
         }
     }
 
+    [visited removeObject:certData];
     return nil;
 }
 

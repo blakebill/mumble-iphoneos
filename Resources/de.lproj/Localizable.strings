@@ -16,9 +16,9 @@
 "1 attachment" = "1 Anhang";
 "1 image" = "1 Bild";
 "1 member" = "1 Mitglied";
-"16 kbit/s, 60 ms audio per packet" = "16 kbit/s, 60 ms Audio pro Paket";
-"40 kbit/s, 20 ms audio per packet" = "40 kbit/s, 20 ms Audio pro Paket";
-"72 kbit/s, 10 ms audio per packet" = "72 kbit/s, 10 ms Audio pro Paket";
+"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 40 ms Audio pro Paket";
+"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 20 ms Audio pro Paket";
+"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 20 ms Audio pro Paket";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "Ein Zertifikat weist deine Identität gegenüber Servern nach. Erstelle ein neues oder importiere deine vorhandene Identität.";
 "A certificate is needed to connect to this server" = "Für diesen Server ist ein Zertifikat erforderlich";
 "A certificate with the same name already exist." = "Ein Zertifikat mit diesem Namen ist bereits vorhanden.";
@@ -74,7 +74,6 @@
 "Create" = "Erstellen";
 "Current Certificate" = "Aktuelles Zertifikat";
 "Current Channel" = "Aktueller Kanal";
-"Custom" = "Benutzerdefiniert";
 "Delete" = "Löschen";
 "Delete Certificate Chain" = "Zertifikatskette löschen";
 "Delete Favourite" = "Favorit löschen";
@@ -277,7 +276,7 @@
 "Voice Activity" = "Sprachaktivierung";
 "Voice Activity Help" = "Hilfe zur Spracherkennung";
 "Voice Isolation" = "Stimmisolation";
-"Voice Processing" = "Sprachverarbeitung";
+"Original Sound" = "Originalton";
 "Website" = "Webseite";
 "Welcome" = "Willkommen";
 "Welcome Message" = "Willkommensnachricht";
@@ -291,7 +290,7 @@
 "You were banned" = "Du wurdest gesperrt";
 "You were kicked" = "Du wurdest entfernt";
 "Your certificate" = "Dein Zertifikat";
-"iOS handles echo cancellation, noise reduction and microphone level. You can choose a microphone mode before connecting. Availability depends on your device and audio route." = "iOS übernimmt Echounterdrückung, Rauschminderung und Mikrofonpegel. Wähle vor dem Verbinden einen Mikrofonmodus. Die verfügbaren Modi hängen vom Gerät und Audioweg ab.";
+"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting." = "Verwendet die iOS-Sprachanrufverarbeitung für Echounterdrückung, Rauschminderung und Mikrofonpegel. Aktiviere „Originalton“ für volleren Klang oder wähle vor dem Verbinden einen Mikrofonmodus.";
 "—" = "—";
 "Quick Connect" = "Schnell verbinden";
 
@@ -308,3 +307,36 @@
 
 /* Public privacy policy in About. */
 "Privacy Policy" = "Datenschutzrichtlinie";
+
+/* Switching servers from a mumble:// URL while connected */
+"Switch Server?" = "Server wechseln?";
+"Disconnect from the current server and connect to %@?" = "Verbindung zum aktuellen Server trennen und mit %@ verbinden?";
+
+/* Audio routing, keyboard shortcuts, and VAD hold time */
+"Choose speaker, receiver, or Bluetooth audio device" = "Lautsprecher, Hörer oder Bluetooth-Audiogerät auswählen";
+"Toggle Mute" = "Stummschalten umschalten";
+"Toggle Deafen" = "Taub schalten umschalten";
+"Hold Time" = "Haltezeit";
+"%d ms" = "%d ms";
+
+
+/* iMessage-style chat interactions and effects */
+"Reply" = "Antworten";
+"Replying to %@" = "Antwort an %@";
+"Direct Message" = "Direktnachricht";
+"View Image" = "Bild anzeigen";
+"Open Link" = "Link öffnen";
+"Send with Effect" = "Mit Effekt senden";
+"Slam" = "Wucht";
+"Gentle" = "Unauffällig";
+"Invisible Ink" = "Geheimtinte";
+
+
+/* Bluetooth and microphone array preferences */
+"Bluetooth Microphone" = "Bluetooth-Mikrofon";
+"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio." = "Bluetooth-Mikrofon deaktiviert lassen, um das iPhone-Mikrofon mit hochauflösendem Bluetooth-Audio zu verwenden.";
+"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs." = "Nimmt Audio mit voller Bandbreite über das iPhone-Mikrofonarray ohne Anruffilterung auf und nutzt auf unterstützten Geräten Hardware-Echounterdrückung. In lauter Umgebung oder bei Echo deaktivieren.";
+"Hardware Echo Cancellation: Active" = "Hardware-Echounterdrückung: Aktiv";
+"Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware-Echounterdrückung: Inaktiv (Kopfhörer empfohlen)";
+"Hardware Echo Cancellation: Available on built-in speaker" = "Hardware-Echounterdrückung: Über integrierten Lautsprecher verfügbar";
+"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware-Echounterdrückung: Auf diesem Gerät nicht verfügbar (Kopfhörer empfohlen)";

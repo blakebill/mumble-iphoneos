@@ -1,7 +1,6 @@
 // Application-owned iOS interface to libmumble. No libmumble dependency.
 #pragma once
 #import <Foundation/Foundation.h>
-#import <Security/Security.h>
 
 @class MLConnection, MLServerModel, MLChannel, MLUser, MLTextMessage, MLCertificate, MLAudio;
 typedef NS_ENUM(NSUInteger, MLTalkState) { MLTalkStatePassive, MLTalkStateTalking, MLTalkStateWhispering, MLTalkStateShouting };
@@ -36,7 +35,6 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @property(nonatomic,getter=isPrioritySpeaker) BOOL prioritySpeaker;
 @property(nonatomic,getter=isRecording) BOOL recording;
 - (BOOL)isAuthenticated;
-- (BOOL)isFriend;
 @end
 
 @interface MLChannel : NSObject
@@ -54,7 +52,6 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @interface MLTextMessage : NSObject
 + (instancetype)messageWithPlainText:(NSString *)text;
 + (instancetype)messageWithHTML:(NSString *)html;
-+ (instancetype)messageWithString:(NSString *)text;
 - (NSString *)plainTextString;
 - (NSString *)HTMLString;
 - (NSArray *)embeddedLinks;
@@ -78,13 +75,16 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @property(nonatomic,readonly,copy) NSString *hostname;
 @property(nonatomic,readonly) NSUInteger port;
 @property(nonatomic,readonly,getter=connected) BOOL connected;
-@property(nonatomic) BOOL forceTCP;
+@property(atomic) BOOL forceTCP;
 @property(nonatomic) BOOL automaticReconnectEnabled;
 @property(nonatomic,readonly,getter=isRestoringSession) BOOL restoringSession;
 @property(nonatomic,copy) NSArray *certificateChain;
 @property(nonatomic,readonly,copy) NSArray<MLCertificate *> *peerCertificates;
 @property(nonatomic,readonly) BOOL peerCertificateChainTrusted;
 @property(nonatomic,readonly,copy) NSString *serverVersion, *serverRelease, *serverOSName, *serverOSVersion;
+@property(atomic,readonly) uint32_t tcpPackets, udpPackets;
+@property(atomic,readonly) float tcpPingAverage, tcpPingVariance, udpPingAverage, udpPingVariance;
+@property(atomic,readonly) BOOL udpActive;
 - (void)connectToHost:(NSString *)hostname port:(NSUInteger)port;
 - (void)disconnect;
 - (void)reconnect;
@@ -96,7 +96,6 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @optional
 - (void)serverModel:(MLServerModel *)model joinedServerAsUser:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model joinedServerAsUser:(MLUser *)user withWelcomeMessage:(MLTextMessage *)message;
-- (void)serverModelDisconnected:(MLServerModel *)model;
 - (void)serverModel:(MLServerModel *)model userJoined:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model userLeft:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model userDisconnected:(MLUser *)user;
@@ -105,18 +104,6 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 - (void)serverModel:(MLServerModel *)model userMoved:(MLUser *)user toChannel:(MLChannel *)channel fromChannel:(MLChannel *)previous byUser:(MLUser *)actor;
 - (void)serverModel:(MLServerModel *)model userMuteStateChanged:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model userSelfMuteDeafenStateChanged:(MLUser *)user;
-- (void)serverModel:(MLServerModel *)model userSelfMuted:(MLUser *)user;
-- (void)serverModel:(MLServerModel *)model userRemovedSelfMute:(MLUser *)user;
-- (void)serverModel:(MLServerModel *)model userSelfMutedAndDeafened:(MLUser *)user;
-- (void)serverModel:(MLServerModel *)model userRemovedSelfMuteAndDeafen:(MLUser *)user;
-- (void)serverModel:(MLServerModel *)model userMuted:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userUnmuted:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userDeafened:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userUndeafened:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userMutedAndDeafened:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userUnmutedAndUndeafened:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userSuppressed:(MLUser *)user byUser:(MLUser *)actor;
-- (void)serverModel:(MLServerModel *)model userUnsuppressed:(MLUser *)user byUser:(MLUser *)actor;
 - (void)serverModel:(MLServerModel *)model userAuthenticatedStateChanged:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model userPrioritySpeakerChanged:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model userRecordingStateChanged:(MLUser *)user;
@@ -133,8 +120,13 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 - (void)serverModel:(MLServerModel *)model linksChangedForChannel:(MLChannel *)channel;
 - (void)serverModel:(MLServerModel *)model textMessageReceived:(MLTextMessage *)message fromUser:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model permissionDenied:(MLPermission)permission forUser:(MLUser *)user inChannel:(MLChannel *)channel;
+- (void)serverModelModifySuperUserError:(MLServerModel *)model;
+- (void)serverModelInvalidChannelNameError:(MLServerModel *)model;
+- (void)serverModelTextMessageTooLongError:(MLServerModel *)model;
+- (void)serverModelTemporaryChannelError:(MLServerModel *)model;
 - (void)serverModel:(MLServerModel *)model missingCertificateErrorForUser:(MLUser *)user;
 - (void)serverModel:(MLServerModel *)model invalidUsernameErrorForName:(NSString *)name;
+- (void)serverModelChannelFullError:(MLServerModel *)model;
 - (void)serverModel:(MLServerModel *)model permissionDeniedForReason:(NSString *)reason;
 @end
 
@@ -159,7 +151,6 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 - (void)sendTextMessage:(MLTextMessage *)message toUser:(MLUser *)user;
 - (void)setAccessTokens:(NSArray *)tokens;
 - (NSArray *)serverCertificates;
-- (BOOL)serverCertificatesTrusted;
 - (void)setSelfMuted:(BOOL)muted andSelfDeafened:(BOOL)deafened;
 - (void)registerConnectedUser;
 @end
@@ -197,18 +188,18 @@ typedef NS_ENUM(NSUInteger, MLVADKind) { MLVADKindSignalToNoise, MLVADKindAmplit
 typedef struct {
     MLTransmitType transmitType;
     MLVADKind vadKind;
-    float vadMax, vadMin;
-    int quality, audioPerPacket, noiseSuppression;
-    float amplification;
-    int jitterBufferSize;
+    float vadMax, vadMin, vadHoldTime;
+    int quality, audioPerPacket;
     float volume;
-    int outputDelay;
     float micBoost;
     BOOL enablePreprocessor, enableEchoCancellation, enableSideTone;
     float sidetoneVolume;
-    BOOL preferReceiverOverSpeaker, opusForceCELTMode;
+    BOOL preferReceiverOverSpeaker, opusForceCELTMode, preferBluetoothHFP;
 } MLAudioSettings;
 FOUNDATION_EXPORT NSString *MLAudioDidRestartNotification;
+FOUNDATION_EXPORT NSNotificationName const MLAudioSystemInputMuteDidChangeNotification;
+FOUNDATION_EXPORT NSString *const MLAudioSystemInputMutedKey;
+FOUNDATION_EXPORT NSNotificationName const MLAudioHardwareEchoCancellationDidChangeNotification;
 @protocol MLAudioDelegate <NSObject>
 @optional
 - (BOOL)audioShouldBeRunning:(MLAudio *)audio;
@@ -225,7 +216,9 @@ FOUNDATION_EXPORT NSString *MLAudioDidRestartNotification;
 - (void)restart;
 - (void)readAudioSettings:(MLAudioSettings *)settings;
 - (void)updateAudioSettings:(MLAudioSettings *)settings;
-- (BOOL)echoCancellationAvailable;
+- (void)syncSystemInputMute:(BOOL)muted;
+- (BOOL)isHardwareEchoCancellationAvailable;
+- (BOOL)isHardwareEchoCancellationActive;
 - (void)setMainConnectionForAudio:(MLConnection *)connection;
 - (float)speechProbablity;
 - (float)peakCleanMic;
@@ -238,6 +231,10 @@ FOUNDATION_EXPORT NSString *MLAudioDidRestartNotification;
 + (instancetype)sharedVersion;
 - (void)setOverrideReleaseString:(NSString *)release;
 - (NSString *)releaseString;
+- (void)setOverrideOSName:(NSString *)osName;
+- (NSString *)osName;
+- (void)setOverrideOSVersion:(NSString *)osVersion;
+- (NSString *)osVersion;
 @end
 typedef struct { uint32_t version, cur_users, max_users, bandwidth; double ping; } MLServerPingerResult;
 @protocol MLServerPingerDelegate <NSObject>

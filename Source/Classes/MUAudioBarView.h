@@ -3,6 +3,4 @@
 // license that can be found in the LICENSE file.
 
 @interface MUAudioBarView : UIView
-- (void) setBelow:(CGFloat)below;
-- (void) setAbove:(CGFloat)above;
 @end
