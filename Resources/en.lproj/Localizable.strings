@@ -16,9 +16,7 @@
 "1 attachment" = "1 attachment";
 "1 image" = "1 image";
 "1 member" = "1 member";
-"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 40 ms audio per packet";
-"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 20 ms audio per packet";
-"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 20 ms audio per packet";
+"%d kbit/s · %d ms" = "%d kbit/s · %d ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "A certificate identifies you to servers. Generate a new one or import your existing identity.";
 "A certificate is needed to connect to this server" = "A certificate is needed to connect to this server";
 "A certificate with the same name already exist." = "A certificate with the same name already exist.";
@@ -345,4 +343,10 @@
 "Target bitrate" = "Target bitrate";
 "Target bitrate: %d kbit/s" = "Target bitrate: %d kbit/s";
 "Audio per packet" = "Audio per packet";
-"Maximum target: %d kbit/s. Codec and server limits may lower the bitrate." = "Maximum target: %d kbit/s. Codec and server limits may lower the bitrate.";
+"Very High" = "Very High";
+"Ultra" = "Ultra";
+"Encoder" = "Encoder";
+"Encoder target" = "Encoder target";
+"Server limit" = "Server limit";
+"Limited by server" = "Limited by server";
+"%.1f kbit/s" = "%.1f kbit/s";

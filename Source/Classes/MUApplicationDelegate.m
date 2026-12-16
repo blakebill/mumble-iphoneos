@@ -14,6 +14,7 @@
 #import "MUConnectionController.h"
 #import "MUNotificationController.h"
 #import "MLClient.h"
+#import "MUAudioQuality.h"
 #import <UserNotifications/UserNotifications.h>
 
 static NSInteger MUApplicationBadgeCount = 0;
@@ -279,23 +280,9 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     settings.vadMax = [defaults floatForKey:@"AudioVADAbove"];
     settings.vadHoldTime = [defaults objectForKey:@"AudioVADHoldTime"] ? [defaults floatForKey:@"AudioVADHoldTime"] : 0.35f;
     
-    NSString *quality = [defaults stringForKey:@"AudioQualityKind"];
-    if ([quality isEqualToString:@"low"]) {
-        settings.quality = 24000;
-        settings.audioPerPacket = 4;
-    } else if ([quality isEqualToString:@"high"]) {
-        settings.quality = 96000;
-        settings.audioPerPacket = 2;
-    } else if ([quality isEqualToString:@"custom"]) {
-        NSInteger duration = [defaults integerForKey:@"AudioQualityCustomAudioPerPacket"];
-        if (duration != 1 && duration != 2 && duration != 4 && duration != 6) duration = 2;
-        settings.audioPerPacket = (int)duration;
-        NSInteger bitrate = [defaults integerForKey:@"AudioQualityCustomBitrate"];
-        settings.quality = (int)MAX((NSInteger)8000, MIN(bitrate, (NSInteger)[MLAudio maximumTargetBitrateForAudioPerPacket:(int)duration]));
-    } else {
-        settings.quality = 48000;
-        settings.audioPerPacket = 2;
-    }
+    MUAudioQuality quality = MUQualityForKind(MUSelectedQualityKind());
+    settings.quality = quality.bitrate;
+    settings.audioPerPacket = quality.frames;
     
     settings.volume = [defaults floatForKey:@"AudioOutputVolume"];
     settings.micBoost = [defaults floatForKey:@"AudioMicBoost"];

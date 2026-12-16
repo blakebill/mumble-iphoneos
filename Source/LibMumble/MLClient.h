@@ -225,6 +225,7 @@ FOUNDATION_EXPORT NSNotificationName const MLAudioHardwareEchoCancellationDidCha
 - (float)peakCleanMic;
 - (void)beginMetering;
 - (void)endMetering;
+- (NSDictionary *)copyAudioEncoderDebugInfo;
 - (NSDictionary *)copyAudioOutputMixerDebugInfo;
 @end
 

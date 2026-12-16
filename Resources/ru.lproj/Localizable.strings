@@ -16,9 +16,7 @@
 "1 attachment" = "1 вложение";
 "1 image" = "1 изображение";
 "1 member" = "1 участник";
-"24 kbit/s, 40 ms audio per packet" = "24 кбит/с, 40 мс звука в пакете";
-"48 kbit/s, 20 ms audio per packet" = "48 кбит/с, 20 мс звука в пакете";
-"96 kbit/s, 20 ms audio per packet" = "96 кбит/с, 20 мс звука в пакете";
+"%d kbit/s · %d ms" = "%d кбит/с · %d мс";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "Сертификат подтверждает вашу личность на серверах. Создайте новый или импортируйте существующий.";
 "A certificate is needed to connect to this server" = "Для подключения к этому серверу нужен сертификат";
 "A certificate with the same name already exist." = "Сертификат с таким именем уже существует.";
@@ -345,4 +343,10 @@
 "Target bitrate" = "Целевой битрейт";
 "Target bitrate: %d kbit/s" = "Целевой битрейт: %d kbit/s";
 "Audio per packet" = "Аудио в пакете";
-"Maximum target: %d kbit/s. Codec and server limits may lower the bitrate." = "Максимальная цель: %d kbit/s. Ограничения кодека и сервера могут снизить битрейт.";
+"Very High" = "Очень высокое";
+"Ultra" = "Ультра";
+"Encoder" = "Кодировщик";
+"Encoder target" = "Целевой битрейт кодировщика";
+"Server limit" = "Лимит сервера";
+"Limited by server" = "Ограничено сервером";
+"%.1f kbit/s" = "%.1f кбит/с";

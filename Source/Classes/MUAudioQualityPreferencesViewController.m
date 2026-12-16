@@ -5,14 +5,16 @@
 
 #import "MUAudioQualityPreferencesViewController.h"
 #import "MUApplicationDelegate.h"
-#import "MLClient.h"
+#import "MUAudioQuality.h"
 #include <math.h>
 
-@implementation MUAudioQualityPreferencesViewController
+@implementation MUAudioQualityPreferencesViewController {
+    NSTimer *_timer;
+    NSArray<NSArray<NSString *> *> *_encoderRows;
+}
 
 - (id) init {
-    self = [super initWithStyle:UITableViewStyleInsetGrouped];
-    return self;
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
 }
 
 - (void) viewWillAppear:(BOOL)animated {
@@ -23,32 +25,82 @@
     self.tableView.backgroundView = nil;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
     self.tableView.scrollEnabled = YES;
+    __weak typeof(self) weakSelf = self;
+    _timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf refreshEncoder];
+    }];
+    [self refreshEncoder];
 }
 
-- (int)customDuration {
-    NSInteger duration = [NSUserDefaults.standardUserDefaults integerForKey:@"AudioQualityCustomAudioPerPacket"];
-    return duration == 1 || duration == 2 || duration == 4 || duration == 6 ? (int)duration : 2;
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [_timer invalidate];
+    _timer = nil;
 }
 
-- (int)customBitrate {
-    NSInteger bitrate = [NSUserDefaults.standardUserDefaults integerForKey:@"AudioQualityCustomBitrate"];
-    return (int)MAX((NSInteger)8000, MIN(bitrate, (NSInteger)[MLAudio maximumTargetBitrateForAudioPerPacket:[self customDuration]]));
+- (NSInteger)encoderSection {
+    return [MUSelectedQualityKind() isEqualToString:@"custom"] ? 2 : 1;
 }
 
-- (NSString *)customSummary {
-    return [NSString stringWithFormat:NSLocalizedString(@"Custom: %d kbit/s target, %d ms", nil), [self customBitrate] / 1000, [self customDuration] * 10];
+- (void)refreshEncoder {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSDictionary *info = [MLAudio.sharedAudio copyAudioEncoderDebugInfo];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_timer) [self showEncoderInfo:info];
+        });
+    });
+}
+
+- (void)showEncoderInfo:(NSDictionary *)info {
+    int bitrate = [info[@"bitrate"] intValue];
+    unsigned limit = [info[@"serverLimit"] unsignedIntValue];
+    NSMutableArray *rows = [NSMutableArray array];
+    if ([info[@"connected"] boolValue] && bitrate > 0) {
+        NSString *format = NSLocalizedString(@"%.1f kbit/s", nil);
+        NSString *target = [info[@"serverLimited"] boolValue] ? NSLocalizedString(@"Limited by server", nil) : NSLocalizedString(@"Encoder target", nil);
+        [rows addObject:@[target, [NSString stringWithFormat:format, bitrate / 1000.0]]];
+        if (limit) [rows addObject:@[NSLocalizedString(@"Server limit", nil), [NSString stringWithFormat:format, limit / 1000.0]]];
+        [rows addObject:@[@"VBR", [info[@"vbr"] boolValue] ? NSLocalizedString(@"On", nil) : NSLocalizedString(@"Off", nil)]];
+    }
+    if ([_encoderRows isEqualToArray:rows]) return;
+    BOOL initial = _encoderRows == nil;
+    BOOL visible = _encoderRows.count > 0;
+    _encoderRows = rows;
+    if (initial) {
+        [self.tableView reloadData];
+        return;
+    }
+    NSIndexSet *section = [NSIndexSet indexSetWithIndex:self.encoderSection];
+    if (!visible && rows.count) [self.tableView insertSections:section withRowAnimation:UITableViewRowAnimationNone];
+    else if (visible && !rows.count) [self.tableView deleteSections:section withRowAnimation:UITableViewRowAnimationNone];
+    else if (visible) [self.tableView reloadSections:section withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (NSString *)summaryForKind:(NSString *)kind {
+    MUAudioQuality quality = MUQualityForKind(kind);
+    return [NSString stringWithFormat:NSLocalizedString(@"%d kbit/s · %d ms", nil), quality.bitrate / 1000, quality.frames * 10];
 }
 
 - (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return [[NSUserDefaults.standardUserDefaults stringForKey:@"AudioQualityKind"] isEqualToString:@"custom"] ? 2 : 1;
+    return self.encoderSection + (_encoderRows.count > 0);
 }
 
 - (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 4 : 2;
+    if (section == self.encoderSection) return _encoderRows.count;
+    return section == 0 ? MUQualityKinds().count : 2;
 }
 
 - (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == self.encoderSection) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        MUConfigureStandardCell(cell);
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.textLabel.text = _encoderRows[indexPath.row][0];
+        cell.detailTextLabel.text = _encoderRows[indexPath.row][1];
+        return cell;
+    }
     if (indexPath.section == 1) {
+        MUAudioQuality quality = MUQualityForKind(@"custom");
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         MUConfigureStandardCell(cell);
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -58,12 +110,15 @@
         label.numberOfLines = 0;
         UIControl *control;
         if (indexPath.row == 0) {
-            label.text = [NSString stringWithFormat:NSLocalizedString(@"Target bitrate: %d kbit/s", nil), [self customBitrate] / 1000];
+            NSArray *rates = MUCustomBitrates(quality.frames);
+            label.text = [NSString stringWithFormat:NSLocalizedString(@"Target bitrate: %d kbit/s", nil), quality.bitrate / 1000];
             label.tag = 141;
             UISlider *slider = [[UISlider alloc] init];
-            slider.minimumValue = 8;
-            slider.maximumValue = [MLAudio maximumTargetBitrateForAudioPerPacket:[self customDuration]] / 1000;
-            slider.value = [self customBitrate] / 1000;
+            slider.maximumValue = rates.count - 1;
+            if (@available(iOS 26.0, *)) {
+                slider.trackConfiguration = [UISliderTrackConfiguration configurationWithNumberOfTicks:rates.count];
+            }
+            slider.value = [rates indexOfObject:@(quality.bitrate / 1000)];
             slider.accessibilityLabel = NSLocalizedString(@"Target bitrate", nil);
             slider.accessibilityValue = label.text;
             [slider addTarget:self action:@selector(bitrateChanged:) forControlEvents:UIControlEventValueChanged];
@@ -75,7 +130,7 @@
                 [titles addObject:[NSString stringWithFormat:NSLocalizedString(@"%d ms", nil), duration.intValue]];
             UISegmentedControl *segments = [[UISegmentedControl alloc] initWithItems:titles];
             [segments setTitleTextAttributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]} forState:UIControlStateNormal];
-            segments.selectedSegmentIndex = [@[@1, @2, @4, @6] indexOfObject:@([self customDuration])];
+            segments.selectedSegmentIndex = [@[@1, @2, @4, @6] indexOfObject:@(quality.frames)];
             segments.accessibilityLabel = label.text;
             [segments addTarget:self action:@selector(durationChanged:) forControlEvents:UIControlEventValueChanged];
             control = segments;
@@ -99,56 +154,61 @@
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"MUAudioQualityPreferencesCell"];
         MUConfigureStandardCell(cell);
     }
-    NSArray *kinds = @[@"low", @"balanced", @"high", @"custom"];
-    NSArray *titles = @[NSLocalizedString(@"Low", nil), NSLocalizedString(@"Balanced", nil), NSLocalizedString(@"High", nil), NSLocalizedString(@"Custom", nil)];
-    NSArray *details = @[NSLocalizedString(@"24 kbit/s, 40 ms audio per packet", nil), NSLocalizedString(@"48 kbit/s, 20 ms audio per packet", nil), NSLocalizedString(@"96 kbit/s, 20 ms audio per packet", nil), [self customSummary]];
-    cell.textLabel.text = titles[indexPath.row];
-    cell.detailTextLabel.text = details[indexPath.row];
+    NSString *kind = MUQualityKinds()[indexPath.row];
+    cell.textLabel.text = MUQualityTitle(kind);
+    cell.detailTextLabel.text = [self summaryForKind:kind];
     cell.detailTextLabel.numberOfLines = 0;
-    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    cell.accessoryView = nil;
-    NSString *selected = [NSUserDefaults.standardUserDefaults stringForKey:@"AudioQualityKind"];
-    if (![kinds containsObject:selected ?: @""]) selected = @"balanced";
-    cell.accessoryType = [kinds[indexPath.row] isEqualToString:selected] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.accessoryType = [kind isEqualToString:MUSelectedQualityKind()] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     return cell;
 }
 
 - (NSString *) tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == self.encoderSection) return NSLocalizedString(@"Encoder", nil);
     return section == 0 ? NSLocalizedString(@"Quality Presets", nil) : NSLocalizedString(@"Custom", nil);
 }
 
-- (NSString *) tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section != 1) return nil;
-    return [NSString stringWithFormat:NSLocalizedString(@"Maximum target: %d kbit/s. Codec and server limits may lower the bitrate.", nil), [MLAudio maximumTargetBitrateForAudioPerPacket:[self customDuration]] / 1000];
+- (void)applyCustomBitrate:(int)bitrate {
+    [NSUserDefaults.standardUserDefaults setInteger:bitrate forKey:@"AudioQualityCustomBitrate"];
+    NSIndexPath *path = [NSIndexPath indexPathForRow:[MUQualityKinds() indexOfObject:@"custom"] inSection:0];
+    [self.tableView cellForRowAtIndexPath:path].detailTextLabel.text = [self summaryForKind:@"custom"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
 }
 
 - (void)bitrateChanged:(UISlider *)slider {
-    int bitrate = (int)lroundf(slider.value) * 1000;
-    slider.value = bitrate / 1000;
-    [NSUserDefaults.standardUserDefaults setInteger:bitrate forKey:@"AudioQualityCustomBitrate"];
+    MUAudioQuality quality = MUQualityForKind(@"custom");
+    NSArray<NSNumber *> *rates = MUCustomBitrates(quality.frames);
+    NSInteger index = lroundf(slider.value);
+    slider.value = index;
+    int bitrate = rates[index].intValue * 1000;
+    if (quality.bitrate == bitrate) return;
+    [self applyCustomBitrate:bitrate];
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
     UILabel *label = [cell.contentView viewWithTag:141];
     label.text = [NSString stringWithFormat:NSLocalizedString(@"Target bitrate: %d kbit/s", nil), bitrate / 1000];
     slider.accessibilityValue = label.text;
-    [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:3 inSection:0]].detailTextLabel.text = [self customSummary];
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
 }
 
 - (void)durationChanged:(UISegmentedControl *)segments {
     NSArray *durations = @[@1, @2, @4, @6];
     [NSUserDefaults.standardUserDefaults setInteger:[durations[segments.selectedSegmentIndex] intValue] forKey:@"AudioQualityCustomAudioPerPacket"];
-    [NSUserDefaults.standardUserDefaults setInteger:[self customBitrate] forKey:@"AudioQualityCustomBitrate"];
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-    [self.tableView reloadData];
+    [self applyCustomBitrate:MUQualityForKind(@"custom").bitrate];
+    [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:1]] withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section != 0) return;
-    NSString *kind = @[@"low", @"balanced", @"high", @"custom"][indexPath.row];
+    NSString *kind = MUQualityKinds()[indexPath.row];
+    NSString *previous = MUSelectedQualityKind();
+    if ([previous isEqualToString:kind]) return;
     [NSUserDefaults.standardUserDefaults setObject:kind forKey:@"AudioQualityKind"];
     [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-    [tableView reloadData];
+    NSIndexPath *oldPath = [NSIndexPath indexPathForRow:[MUQualityKinds() indexOfObject:previous] inSection:0];
+    [tableView cellForRowAtIndexPath:oldPath].accessoryType = UITableViewCellAccessoryNone;
+    [tableView cellForRowAtIndexPath:indexPath].accessoryType = UITableViewCellAccessoryCheckmark;
+    NSIndexSet *section = [NSIndexSet indexSetWithIndex:1];
+    if ([kind isEqualToString:@"custom"]) [tableView insertSections:section withRowAnimation:UITableViewRowAnimationAutomatic];
+    else if ([previous isEqualToString:@"custom"]) [tableView deleteSections:section withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
 @end

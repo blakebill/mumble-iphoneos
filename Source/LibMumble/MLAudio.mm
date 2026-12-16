@@ -1752,7 +1752,11 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
 }
 - (NSDictionary *)copyAudioEncoderDebugInfo {
     __block opus_int32 br=0, complexity=0, vbr=0, fec=0, bw=0, loss=0, app=0, sig=0;
+    __block uint32_t limit = 0;
+    __block BOOL connected = NO;
     dispatch_sync(_queue, ^{
+        connected = self->_connection.connected;
+        limit = self->_bandwidthLimit.load();
         if (self->_opusEncoder) {
             opus_encoder_ctl(self->_opusEncoder,OPUS_GET_BITRATE(&br));
             opus_encoder_ctl(self->_opusEncoder,OPUS_GET_COMPLEXITY(&complexity));
@@ -1764,7 +1768,10 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
             opus_encoder_ctl(self->_opusEncoder,OPUS_GET_SIGNAL(&sig));
         }
     });
-    return @{@"bitrate":@(br),@"complexity":@(complexity),@"vbr":@(vbr),
+    MLAudioSettings settings = self.settings;
+    BOOL limited = limit && MLTargetOpusBitrate(settings.quality, settings.audioPerPacket, limit) < settings.quality;
+    return @{@"connected":@(connected), @"serverLimit":@(limit), @"serverLimited":@(limited),
+             @"bitrate":@(br),@"complexity":@(complexity),@"vbr":@(vbr),
              @"inbandFEC":@(fec),@"maxBandwidth":@(bw),@"packetLossPerc":@(loss),
              @"application":@(app),@"signal":@(sig)};
 }
