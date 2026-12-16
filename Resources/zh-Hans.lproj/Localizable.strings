@@ -16,9 +16,7 @@
 "1 attachment" = "1 个附件";
 "1 image" = "1 张图片";
 "1 member" = "1 位成员";
-"24 kbit/s, 40 ms audio per packet" = "24 kbit/s，每包 40 ms 音频";
-"48 kbit/s, 20 ms audio per packet" = "48 kbit/s，每包 20 ms 音频";
-"96 kbit/s, 20 ms audio per packet" = "96 kbit/s，每包 20 ms 音频";
+"%d kbit/s · %d ms" = "%d kbit/s · %d ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "证书用于向服务器证明你的身份。可以生成新证书或导入已有的身份凭证。";
 "A certificate is needed to connect to this server" = "连接此服务器需要证书";
 "A certificate with the same name already exist." = "已存在同名证书。";
@@ -340,3 +338,15 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "硬件回声消除：未启用（建议佩戴耳机）";
 "Hardware Echo Cancellation: Available on built-in speaker" = "硬件回声消除：机身外放可用";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "硬件回声消除：当前设备不支持（建议佩戴耳机）";
+"Custom" = "自定义";
+"Custom: %d kbit/s target, %d ms" = "自定义：目标 %d kbit/s，%d ms";
+"Target bitrate" = "目标比特率";
+"Target bitrate: %d kbit/s" = "目标比特率：%d kbit/s";
+"Audio per packet" = "每包音频时长";
+"Very High" = "更高";
+"Ultra" = "极高";
+"Encoder" = "编码器";
+"Encoder target" = "编码目标";
+"Server limit" = "服务器上限";
+"Limited by server" = "受服务器限制";
+"%.1f kbit/s" = "%.1f kbit/s";

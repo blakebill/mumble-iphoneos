@@ -16,9 +16,7 @@
 "1 attachment" = "1 vedhæftning";
 "1 image" = "1 billede";
 "1 member" = "1 deltager";
-"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 40 ms lyd pr. pakke";
-"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 20 ms lyd pr. pakke";
-"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 20 ms lyd pr. pakke";
+"%d kbit/s · %d ms" = "%d kbit/s · %d ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "Et certifikat identificerer dig over for servere. Opret et nyt, eller importer din eksisterende identitet.";
 "A certificate is needed to connect to this server" = "Serveren kræver at du forbinder med et certifikat";
 "A certificate with the same name already exist." = "Et certifikat med det navn eksisterer allerede.";
@@ -340,3 +338,15 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware-ekkoreduktion: Inaktiv (hovedtelefoner anbefales)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Hardware-ekkoreduktion: Tilgængelig på indbygget højttaler";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware-ekkoreduktion: Ikke tilgængelig på denne enhed (hovedtelefoner anbefales)";
+"Custom" = "Brugerdefineret";
+"Custom: %d kbit/s target, %d ms" = "Brugerdefineret: mål %d kbit/s, %d ms";
+"Target bitrate" = "Målbitrate";
+"Target bitrate: %d kbit/s" = "Målbitrate: %d kbit/s";
+"Audio per packet" = "Lyd pr. pakke";
+"Very High" = "Meget høj";
+"Ultra" = "Ultra";
+"Encoder" = "Koder";
+"Encoder target" = "Koderens mål";
+"Server limit" = "Servergrænse";
+"Limited by server" = "Begrænset af serveren";
+"%.1f kbit/s" = "%.1f kbit/s";

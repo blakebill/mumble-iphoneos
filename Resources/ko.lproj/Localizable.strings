@@ -16,9 +16,7 @@
 "1 attachment" = "첨부 파일 1개";
 "1 image" = "이미지 1개";
 "1 member" = "멤버 1명";
-"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 패킷당 오디오 40 ms";
-"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 패킷당 오디오 20 ms";
-"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 패킷당 오디오 20 ms";
+"%d kbit/s · %d ms" = "%d kbit/s · %d ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "인증서는 서버에서 본인 확인에 사용됩니다. 새로 생성하거나 기존 인증서를 가져오세요.";
 "A certificate is needed to connect to this server" = "이 서버에 연결하려면 인증서가 필요합니다";
 "A certificate with the same name already exist." = "같은 이름의 인증서가 이미 있습니다.";
@@ -340,3 +338,15 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "하드웨어 에코 제거: 비활성(헤드폰 권장)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "하드웨어 에코 제거: 내장 스피커에서 사용 가능";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "하드웨어 에코 제거: 이 기기에서 지원되지 않음(헤드폰 권장)";
+"Custom" = "사용자 지정";
+"Custom: %d kbit/s target, %d ms" = "사용자 지정: 목표 %d kbit/s, %d ms";
+"Target bitrate" = "목표 비트레이트";
+"Target bitrate: %d kbit/s" = "목표 비트레이트: %d kbit/s";
+"Audio per packet" = "패킷당 오디오";
+"Very High" = "매우 높음";
+"Ultra" = "최고";
+"Encoder" = "인코더";
+"Encoder target" = "인코더 목표값";
+"Server limit" = "서버 상한";
+"Limited by server" = "서버에서 제한됨";
+"%.1f kbit/s" = "%.1f kbit/s";

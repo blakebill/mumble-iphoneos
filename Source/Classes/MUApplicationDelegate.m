@@ -14,6 +14,7 @@
 #import "MUConnectionController.h"
 #import "MUNotificationController.h"
 #import "MLClient.h"
+#import "MUAudioQuality.h"
 #import <UserNotifications/UserNotifications.h>
 
 static NSInteger MUApplicationBadgeCount = 0;
@@ -84,6 +85,8 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
                                                                 [NSNumber numberWithBool:YES],     @"AudioPreprocessor",
                                                                 [NSNumber numberWithFloat:1.0f],   @"AudioMicBoost",
                                                                 @"balanced",                       @"AudioQualityKind",
+                                                                @48000,                            @"AudioQualityCustomBitrate",
+                                                                @2,                                @"AudioQualityCustomAudioPerPacket",
                                                                 [NSNumber numberWithBool:NO],      @"AudioSidetone",
                                                                 [NSNumber numberWithFloat:0.2f],   @"AudioSidetoneVolume",
                                                                 [NSNumber numberWithBool:YES],     @"AudioSpeakerPhoneMode",
@@ -277,17 +280,9 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     settings.vadMax = [defaults floatForKey:@"AudioVADAbove"];
     settings.vadHoldTime = [defaults objectForKey:@"AudioVADHoldTime"] ? [defaults floatForKey:@"AudioVADHoldTime"] : 0.35f;
     
-    NSString *quality = [defaults stringForKey:@"AudioQualityKind"];
-    if ([quality isEqualToString:@"low"]) {
-        settings.quality = 24000;
-        settings.audioPerPacket = 4;
-    } else if ([quality isEqualToString:@"high"]) {
-        settings.quality = 96000;
-        settings.audioPerPacket = 2;
-    } else {
-        settings.quality = 48000;
-        settings.audioPerPacket = 2;
-    }
+    MUAudioQuality quality = MUQualityForKind(MUSelectedQualityKind());
+    settings.quality = quality.bitrate;
+    settings.audioPerPacket = quality.frames;
     
     settings.volume = [defaults floatForKey:@"AudioOutputVolume"];
     settings.micBoost = [defaults floatForKey:@"AudioMicBoost"];
