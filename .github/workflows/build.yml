@@ -22,7 +22,7 @@ jobs:
       - name: Check translations
         run: python3 Scripts/check-localizations.py
       - name: Install build tools
-        run: brew install cmake ninja pkgconf
+        run: brew install cmake ninja pkgconf ripgrep
       - name: Bootstrap pinned vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"

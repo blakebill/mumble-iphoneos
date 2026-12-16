@@ -6,6 +6,7 @@
 #import "MUAdvancedAudioPreferencesViewController.h"
 #import "MUApplicationDelegate.h"
 #import "MUAudioQualityPreferencesViewController.h"
+#import "MUAudioQuality.h"
 #import "MUAudioSidetonePreferencesViewController.h"
 
 #import "MLClient.h"
@@ -201,12 +202,13 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
             cell.textLabel.text = NSLocalizedString(@"Quality", nil);
             cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            if ([[defaults stringForKey:@"AudioQualityKind"] isEqualToString:@"low"])
-                cell.detailTextLabel.text = NSLocalizedString(@"Low", nil);
-            else if ([[defaults stringForKey:@"AudioQualityKind"] isEqualToString:@"high"])
-                cell.detailTextLabel.text = NSLocalizedString(@"High", nil);
-            else
-                cell.detailTextLabel.text = NSLocalizedString(@"Balanced", nil);
+            NSString *kind = MUSelectedQualityKind();
+            if ([kind isEqualToString:@"custom"]) {
+                MUAudioQuality quality = MUQualityForKind(kind);
+                cell.detailTextLabel.text = [NSString stringWithFormat:NSLocalizedString(@"Custom: %d kbit/s target, %d ms", nil), quality.bitrate / 1000, quality.frames * 10];
+            } else {
+                cell.detailTextLabel.text = MUQualityTitle(kind);
+            }
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         }
     } else if ([indexPath section] == 1) {

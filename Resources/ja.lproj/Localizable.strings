@@ -16,9 +16,7 @@
 "1 attachment" = "添付ファイル 1 件";
 "1 image" = "画像 1 枚";
 "1 member" = "メンバー 1 人";
-"24 kbit/s, 40 ms audio per packet" = "24 kbit/s、1 パケットあたり音声 40 ms";
-"48 kbit/s, 20 ms audio per packet" = "48 kbit/s、1 パケットあたり音声 20 ms";
-"96 kbit/s, 20 ms audio per packet" = "96 kbit/s、1 パケットあたり音声 20 ms";
+"%d kbit/s · %d ms" = "%d kbit/s · %d ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "証明書はサーバーで本人確認に使われます。新しく作成するか、既存の証明書を読み込んでください。";
 "A certificate is needed to connect to this server" = "このサーバーへの接続には証明書が必要です";
 "A certificate with the same name already exist." = "同じ名前の証明書がすでに存在します。";
@@ -340,3 +338,15 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "ハードウェアエコー除去：無効（ヘッドホン推奨）";
 "Hardware Echo Cancellation: Available on built-in speaker" = "ハードウェアエコー除去：内蔵スピーカーで利用可能";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "ハードウェアエコー除去：このデバイスでは非対応（ヘッドホン推奨）";
+"Custom" = "カスタム";
+"Custom: %d kbit/s target, %d ms" = "カスタム：目標 %d kbit/s、%d ms";
+"Target bitrate" = "目標ビットレート";
+"Target bitrate: %d kbit/s" = "目標ビットレート：%d kbit/s";
+"Audio per packet" = "パケットあたりの音声";
+"Very High" = "非常に高い";
+"Ultra" = "最高";
+"Encoder" = "エンコーダー";
+"Encoder target" = "エンコーダーの目標値";
+"Server limit" = "サーバーの上限";
+"Limited by server" = "サーバーによる制限あり";
+"%.1f kbit/s" = "%.1f kbit/s";
