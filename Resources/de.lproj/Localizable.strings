@@ -16,9 +16,7 @@
 "1 attachment" = "1 Anhang";
 "1 image" = "1 Bild";
 "1 member" = "1 Mitglied";
-"24 kbit/s, 40 ms audio per packet" = "24 kbit/s, 40 ms Audio pro Paket";
-"48 kbit/s, 20 ms audio per packet" = "48 kbit/s, 20 ms Audio pro Paket";
-"96 kbit/s, 20 ms audio per packet" = "96 kbit/s, 20 ms Audio pro Paket";
+"%d kbit/s · %d ms" = "%d kbit/s · %d ms";
 "A certificate identifies you to servers. Generate a new one or import your existing identity." = "Ein Zertifikat weist deine Identität gegenüber Servern nach. Erstelle ein neues oder importiere deine vorhandene Identität.";
 "A certificate is needed to connect to this server" = "Für diesen Server ist ein Zertifikat erforderlich";
 "A certificate with the same name already exist." = "Ein Zertifikat mit diesem Namen ist bereits vorhanden.";
@@ -340,3 +338,15 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware-Echounterdrückung: Inaktiv (Kopfhörer empfohlen)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Hardware-Echounterdrückung: Über integrierten Lautsprecher verfügbar";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware-Echounterdrückung: Auf diesem Gerät nicht verfügbar (Kopfhörer empfohlen)";
+"Custom" = "Benutzerdefiniert";
+"Custom: %d kbit/s target, %d ms" = "Benutzerdefiniert: Ziel %d kbit/s, %d ms";
+"Target bitrate" = "Zielbitrate";
+"Target bitrate: %d kbit/s" = "Zielbitrate: %d kbit/s";
+"Audio per packet" = "Audio pro Paket";
+"Very High" = "Sehr hoch";
+"Ultra" = "Ultra";
+"Encoder" = "Encoder";
+"Encoder target" = "Encoder-Zielbitrate";
+"Server limit" = "Serverlimit";
+"Limited by server" = "Vom Server begrenzt";
+"%.1f kbit/s" = "%.1f kbit/s";

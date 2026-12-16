@@ -27,8 +27,16 @@ enum class MLAudioSessionOperation {None, Activating, Deactivating};
 static NSTimeInterval MLPreferredIOBufferDuration(const MLAudioSettings &settings) {
     return settings.audioPerPacket <= 1 ? .01 : .02;
 }
+static constexpr int MLEncodedPayloadBudget = 960;
+static int MLNormalizedAudioPerPacket(int audioPerPacket) {
+    return audioPerPacket <= 1 ? 1 : audioPerPacket <= 2 ? 2 : audioPerPacket <= 4 ? 4 : 6;
+}
+static int MLMaximumTargetBitrate(int audioPerPacket) {
+    return std::min(320000, MLEncodedPayloadBudget * 8 * 100 / MLNormalizedAudioPerPacket(audioPerPacket));
+}
 static uint32_t MLTargetOpusBitrate(uint32_t requestedBitrate, int audioPerPacket, uint32_t serverBandwidthLimit) {
-    int frames = audioPerPacket <= 1 ? 1 : audioPerPacket <= 2 ? 2 : audioPerPacket <= 4 ? 4 : 6;
+    int frames = MLNormalizedAudioPerPacket(audioPerPacket);
+    requestedBitrate = std::min(requestedBitrate, (uint32_t)MLMaximumTargetBitrate(frames));
     // Realistic IPv4/UDP/OCB2/Mumble voice packet overhead (~44 bytes per packet).
     uint32_t overhead = (uint32_t)(44 * 8 * 100 / frames);
     if (!serverBandwidthLimit) return requestedBitrate;
@@ -291,7 +299,7 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
         _settings={}; _settings.quality=48000; _settings.audioPerPacket=2;
         _settings.volume=1; _settings.micBoost=1; _settings.vadMin=.65; _settings.vadMax=.75;
         _settings.vadHoldTime=.35f; _peak=-96;
-        _captureNeeded=true; _hardwareEchoCancellationActive=false; _bluetoothA2DPBypass=false; _pending.reserve(8192); _encodedBuffer.resize(4096);
+        _captureNeeded=true; _hardwareEchoCancellationActive=false; _bluetoothA2DPBypass=false; _pending.reserve(8192); _encodedBuffer.resize(MLEncodedPayloadBudget);
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
         if (@available(iOS 27.0, *)) {
@@ -336,11 +344,14 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
 - (MLAudioSettings)settings { std::lock_guard guard(_settingsMutex); return _settings; }
 - (MLTransmitType)transmitType { return self.settings.transmitType; }
 - (void)readAudioSettings:(MLAudioSettings *)settings { if (settings) *settings=self.settings; }
++ (int)maximumTargetBitrateForAudioPerPacket:(int)audioPerPacket {
+    return MLMaximumTargetBitrate(audioPerPacket);
+}
 - (void)updateAudioSettings:(MLAudioSettings *)settings {
     if (!settings) return;
     MLAudioSettings value=*settings;
-    value.quality=std::clamp(value.quality,6000,128000);
-    value.audioPerPacket=value.audioPerPacket<=1?1:value.audioPerPacket<=2?2:value.audioPerPacket<=4?4:6;
+    value.audioPerPacket=MLNormalizedAudioPerPacket(value.audioPerPacket);
+    value.quality=std::clamp(value.quality,6000,MLMaximumTargetBitrate(value.audioPerPacket));
     value.volume=std::clamp(value.volume,0.f,2.f); value.micBoost=std::clamp(value.micBoost,0.f,2.f);
     value.vadHoldTime=std::clamp(value.vadHoldTime,0.f,1.5f);
     // Apple's voice processor owns echo cancellation, noise reduction and AGC.
@@ -1741,7 +1752,11 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
 }
 - (NSDictionary *)copyAudioEncoderDebugInfo {
     __block opus_int32 br=0, complexity=0, vbr=0, fec=0, bw=0, loss=0, app=0, sig=0;
+    __block uint32_t limit = 0;
+    __block BOOL connected = NO;
     dispatch_sync(_queue, ^{
+        connected = self->_connection.connected;
+        limit = self->_bandwidthLimit.load();
         if (self->_opusEncoder) {
             opus_encoder_ctl(self->_opusEncoder,OPUS_GET_BITRATE(&br));
             opus_encoder_ctl(self->_opusEncoder,OPUS_GET_COMPLEXITY(&complexity));
@@ -1753,7 +1768,10 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
             opus_encoder_ctl(self->_opusEncoder,OPUS_GET_SIGNAL(&sig));
         }
     });
-    return @{@"bitrate":@(br),@"complexity":@(complexity),@"vbr":@(vbr),
+    MLAudioSettings settings = self.settings;
+    BOOL limited = limit && MLTargetOpusBitrate(settings.quality, settings.audioPerPacket, limit) < settings.quality;
+    return @{@"connected":@(connected), @"serverLimit":@(limit), @"serverLimited":@(limited),
+             @"bitrate":@(br),@"complexity":@(complexity),@"vbr":@(vbr),
              @"inbandFEC":@(fec),@"maxBandwidth":@(bw),@"packetLossPerc":@(loss),
              @"application":@(app),@"signal":@(sig)};
 }
