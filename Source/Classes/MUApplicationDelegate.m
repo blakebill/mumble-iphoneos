@@ -92,6 +92,9 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
                                                                 [NSNumber numberWithBool:YES],     @"AudioSpeakerPhoneMode",
                                                                 [NSNumber numberWithBool:NO],      @"AudioOpusLowDelay",
                                                                 [NSNumber numberWithBool:NO],      @"AudioBluetoothHFP",
+                                                                [NSNumber numberWithBool:YES],     @"AudioMixing",
+                                                                [NSNumber numberWithBool:NO],      @"AudioAutoDucking",
+                                                                @"medium",                         @"AudioDuckingIntensity",
                                                                 // Network
                                                                 [NSNumber numberWithBool:NO],      @"NetworkForceTCP",
                                                                 @"MumbleUser",                     @"DefaultUserName",
@@ -300,6 +303,21 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
     
     settings.opusForceCELTMode = [defaults boolForKey:@"AudioOpusLowDelay"];
     settings.preferBluetoothHFP = [defaults boolForKey:@"AudioBluetoothHFP"];
+    id mixingValue = [defaults objectForKey:@"AudioMixing"];
+    BOOL mixWithOthers = mixingValue ? [defaults boolForKey:@"AudioMixing"] : YES;
+    settings.mixingPolicy = mixWithOthers ? MLAudioMixingPolicyEnabled : MLAudioMixingPolicyDisabled;
+    if ([defaults boolForKey:@"AudioAutoDucking"]) {
+        NSString *intensity = [defaults stringForKey:@"AudioDuckingIntensity"];
+        if ([intensity isEqualToString:@"low"]) {
+            settings.voiceDuckingPolicy = MLAudioVoiceDuckingPolicyLow;
+        } else if ([intensity isEqualToString:@"high"]) {
+            settings.voiceDuckingPolicy = MLAudioVoiceDuckingPolicyHigh;
+        } else {
+            settings.voiceDuckingPolicy = MLAudioVoiceDuckingPolicyMedium;
+        }
+    } else {
+        settings.voiceDuckingPolicy = MLAudioVoiceDuckingPolicyOff;
+    }
     
     MLAudio *audio = [MLAudio sharedAudio];
     [audio updateAudioSettings:&settings];

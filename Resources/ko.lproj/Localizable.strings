@@ -350,3 +350,13 @@
 "Server limit" = "서버 상한";
 "Limited by server" = "서버에서 제한됨";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "오디오 공존";
+"Mix with Other Audio" = "다른 오디오와 믹스";
+"Automatic Voice Ducking" = "자동 음성 더킹";
+"Ducking Intensity" = "더킹 강도";
+"Medium" = "중간";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "다른 오디오와 믹스가 꺼져 있습니다. Mumble이 마이크를 사용하는 동안 다른 앱의 오디오가 일시 중지될 수 있습니다.";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "다른 오디오는 Mumble과 동시에 재생할 수 있습니다. 자동 음성 더킹은 음성 처리가 필요하므로 원음 모드에서는 사용할 수 없습니다.";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "다른 오디오는 Mumble과 동시에 재생할 수 있습니다. Bluetooth 헤드폰이 iPhone 마이크와 함께 고음질 오디오를 사용하는 동안에는 자동 음성 더킹을 사용할 수 없습니다.";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "다른 오디오는 Mumble과 동시에 재생할 수 있습니다. 자동 음성 더킹이 꺼져 있습니다. 시스템이 다른 오디오를 최소 수준으로 낮출 수 있습니다.";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "다른 오디오는 Mumble과 동시에 재생할 수 있습니다. 자동 음성 더킹은 사람들이 말하는 동안 다른 오디오를 낮춥니다 (%@).";

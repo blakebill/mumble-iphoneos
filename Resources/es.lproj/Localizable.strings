@@ -350,3 +350,13 @@
 "Server limit" = "Límite del servidor";
 "Limited by server" = "Limitado por el servidor";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "Coexistencia de audio";
+"Mix with Other Audio" = "Mezclar con otro audio";
+"Automatic Voice Ducking" = "Atenuación automática de la voz";
+"Ducking Intensity" = "Intensidad de atenuación";
+"Medium" = "Medio";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "Mezclar con otro audio está desactivado. El audio de otras apps puede pausarse mientras Mumble usa el micrófono.";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "El otro audio puede reproducirse junto con Mumble. La atenuación automática de la voz requiere procesamiento de voz, por lo que no está disponible con Sonido original.";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "El otro audio puede reproducirse junto con Mumble. La atenuación automática de la voz no está disponible mientras unos auriculares Bluetooth usan audio Hi-Fi con el micrófono del iPhone.";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "El otro audio puede reproducirse junto con Mumble. La atenuación automática de la voz está desactivada; el sistema aún puede atenuar el otro audio a un nivel mínimo.";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "El otro audio puede reproducirse junto con Mumble. La atenuación automática de la voz baja el otro audio mientras hablan las personas (%@).";

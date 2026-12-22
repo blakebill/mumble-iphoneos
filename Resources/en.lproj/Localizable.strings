@@ -350,3 +350,13 @@
 "Server limit" = "Server limit";
 "Limited by server" = "Limited by server";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "Audio Coexistence";
+"Mix with Other Audio" = "Mix with Other Audio";
+"Automatic Voice Ducking" = "Automatic Voice Ducking";
+"Ducking Intensity" = "Ducking Intensity";
+"Medium" = "Medium";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone.";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound.";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone.";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level.";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@).";

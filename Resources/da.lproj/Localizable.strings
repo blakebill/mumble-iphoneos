@@ -350,3 +350,13 @@
 "Server limit" = "Servergrænse";
 "Limited by server" = "Begrænset af serveren";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "Lydsammeneksistens";
+"Mix with Other Audio" = "Mix med anden lyd";
+"Automatic Voice Ducking" = "Automatisk neddæmpning under tale";
+"Ducking Intensity" = "Neddæmpningsstyrke";
+"Medium" = "Mellem";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "Mix med anden lyd er slået fra. Lyd fra andre apps kan blive sat på pause, mens Mumble bruger mikrofonen.";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "Anden lyd kan afspilles sammen med Mumble. Automatisk neddæmpning under tale kræver lydbehandling og er derfor ikke tilgængelig med Original lyd.";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "Anden lyd kan afspilles sammen med Mumble. Automatisk neddæmpning under tale er ikke tilgængelig, mens Bluetooth-hovedtelefoner bruger Hi-Fi-lyd med iPhone-mikrofonen.";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "Anden lyd kan afspilles sammen med Mumble. Automatisk neddæmpning under tale er slået fra; systemet kan stadig dæmpe anden lyd på et minimumsniveau.";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "Anden lyd kan afspilles sammen med Mumble. Automatisk neddæmpning under tale sænker anden lyd, mens der tales (%@).";

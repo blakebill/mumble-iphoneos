@@ -185,6 +185,18 @@ FOUNDATION_EXPORT NSString *MLCertificateItemCommonName, *MLCertificateItemOrgan
 
 typedef NS_ENUM(NSUInteger, MLTransmitType) { MLTransmitTypeVAD, MLTransmitTypeToggle, MLTransmitTypeContinuous };
 typedef NS_ENUM(NSUInteger, MLVADKind) { MLVADKindSignalToNoise, MLVADKindAmplitude };
+typedef NS_ENUM(NSUInteger, MLAudioMixingPolicy) {
+    MLAudioMixingPolicyAutomatic = 0,
+    MLAudioMixingPolicyDisabled,
+    MLAudioMixingPolicyEnabled
+};
+typedef NS_ENUM(NSUInteger, MLAudioVoiceDuckingPolicy) {
+    MLAudioVoiceDuckingPolicyAutomatic = 0,
+    MLAudioVoiceDuckingPolicyOff,
+    MLAudioVoiceDuckingPolicyLow,
+    MLAudioVoiceDuckingPolicyMedium,
+    MLAudioVoiceDuckingPolicyHigh
+};
 typedef struct {
     MLTransmitType transmitType;
     MLVADKind vadKind;
@@ -195,6 +207,8 @@ typedef struct {
     BOOL enablePreprocessor, enableEchoCancellation, enableSideTone;
     float sidetoneVolume;
     BOOL preferReceiverOverSpeaker, opusForceCELTMode, preferBluetoothHFP;
+    MLAudioMixingPolicy mixingPolicy;
+    MLAudioVoiceDuckingPolicy voiceDuckingPolicy;
 } MLAudioSettings;
 FOUNDATION_EXPORT NSString *MLAudioDidRestartNotification;
 FOUNDATION_EXPORT NSNotificationName const MLAudioSystemInputMuteDidChangeNotification;
@@ -216,6 +230,7 @@ FOUNDATION_EXPORT NSNotificationName const MLAudioHardwareEchoCancellationDidCha
 - (void)restart;
 - (void)readAudioSettings:(MLAudioSettings *)settings;
 + (int)maximumTargetBitrateForAudioPerPacket:(int)audioPerPacket;
++ (BOOL)usesBluetoothA2DPBypassForPreferredHFP:(BOOL)preferBluetoothHFP;
 - (void)updateAudioSettings:(MLAudioSettings *)settings;
 - (void)syncSystemInputMute:(BOOL)muted;
 - (BOOL)isHardwareEchoCancellationAvailable;

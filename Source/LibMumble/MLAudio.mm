@@ -80,11 +80,35 @@ static BOOL MLSessionHasBluetoothHeadphoneRoute(AVAudioSession *session) {
     }
     return NO;
 }
+static BOOL MLUsesBluetoothA2DPBypass(AVAudioSession *session, BOOL preferBluetoothHFP) {
+    return !preferBluetoothHFP && MLSessionHasBluetoothHeadphoneRoute(session);
+}
+static BOOL MLShouldMixWithOthers(const MLAudioSettings &settings) {
+    switch (settings.mixingPolicy) {
+        case MLAudioMixingPolicyEnabled: return YES;
+        case MLAudioMixingPolicyDisabled: return NO;
+        default: return settings.enablePreprocessor;
+    }
+}
+static AVAudioVoiceProcessingOtherAudioDuckingConfiguration MLVoiceDuckingConfiguration(const MLAudioSettings &settings) {
+    switch (settings.voiceDuckingPolicy) {
+        case MLAudioVoiceDuckingPolicyOff:
+            return {NO, AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
+        case MLAudioVoiceDuckingPolicyLow:
+            return {YES, AVAudioVoiceProcessingOtherAudioDuckingLevelMin};
+        case MLAudioVoiceDuckingPolicyHigh:
+            return {YES, AVAudioVoiceProcessingOtherAudioDuckingLevelMax};
+        case MLAudioVoiceDuckingPolicyMedium:
+        default:
+            return {YES, AVAudioVoiceProcessingOtherAudioDuckingLevelMid};
+    }
+}
 static BOOL MLRequiresGraphRebuild(const MLAudioSettings &previous,const MLAudioSettings &current){
     return previous.enablePreprocessor!=current.enablePreprocessor ||
         previous.preferReceiverOverSpeaker!=current.preferReceiverOverSpeaker ||
         previous.preferBluetoothHFP!=current.preferBluetoothHFP ||
         previous.opusForceCELTMode!=current.opusForceCELTMode ||
+        previous.mixingPolicy!=current.mixingPolicy ||
         (previous.enableSideTone && previous.sidetoneVolume>0)!=(current.enableSideTone && current.sidetoneVolume>0);
 }
 static constexpr AVAudioFrameCount MLPlaybackPrerollFrames = 1920;
@@ -347,6 +371,9 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
 + (int)maximumTargetBitrateForAudioPerPacket:(int)audioPerPacket {
     return MLMaximumTargetBitrate(audioPerPacket);
 }
++ (BOOL)usesBluetoothA2DPBypassForPreferredHFP:(BOOL)preferBluetoothHFP {
+    return MLUsesBluetoothA2DPBypass(AVAudioSession.sharedInstance, preferBluetoothHFP);
+}
 - (void)updateAudioSettings:(MLAudioSettings *)settings {
     if (!settings) return;
     MLAudioSettings value=*settings;
@@ -378,7 +405,15 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
         MLAudioSettings current=self.settings;
         if(self->_opusEncoder || self->_engine)[self configureActivityDetectorWithSettings:current];
         if (self->_opusEncoder) [self syncEncoderControlsWithSettings:current];
-        if (self->_engine) self->_engine.mainMixerNode.outputVolume=current.volume;
+        if (self->_engine) {
+            self->_engine.mainMixerNode.outputVolume=current.volume;
+            if (current.enablePreprocessor && !self->_bluetoothA2DPBypass.load()) {
+                AVAudioInputNode *input=self->_engine.inputNode;
+                if ([input respondsToSelector:@selector(isVoiceProcessingEnabled)] && input.isVoiceProcessingEnabled) {
+                    [self applyVoiceDuckingConfigurationForInput:input settings:current];
+                }
+            }
+        }
     });
     [self updateCaptureDemand];
 }
@@ -636,14 +671,14 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
     dispatch_async(_sessionQueue, ^{
         AVAudioSession *session=AVAudioSession.sharedInstance;
         NSError *error=nil;
-        BOOL bluetoothA2DPBypass=!settings.preferBluetoothHFP && MLSessionHasBluetoothHeadphoneRoute(session);
+        BOOL bluetoothA2DPBypass=MLUsesBluetoothA2DPBypass(session, settings.preferBluetoothHFP);
         self->_bluetoothA2DPBypass.store(bluetoothA2DPBypass);
         BOOL useVoiceProcessing=settings.enablePreprocessor && !bluetoothA2DPBypass;
         // Keep A2DP Hi-Fi output + iPhone mic when Bluetooth headphones are connected unless HFP is opted in.
         AVAudioSessionCategoryOptions options=bluetoothA2DPBypass
             ? AVAudioSessionCategoryOptionAllowBluetoothA2DP
             : (settings.preferBluetoothHFP ? AVAudioSessionCategoryOptionAllowBluetoothHFP : AVAudioSessionCategoryOptionAllowBluetoothA2DP);
-        if (settings.enablePreprocessor) options|=AVAudioSessionCategoryOptionMixWithOthers;
+        if (MLShouldMixWithOthers(settings)) options|=AVAudioSessionCategoryOptionMixWithOthers;
         if (!settings.preferReceiverOverSpeaker) options|=AVAudioSessionCategoryOptionDefaultToSpeaker;
         NSString *mode=useVoiceProcessing
             ? AVAudioSessionModeVoiceChat
@@ -918,6 +953,10 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
 
     return YES;
 }
+- (void)applyVoiceDuckingConfigurationForInput:(AVAudioInputNode *)input settings:(MLAudioSettings)settings {
+    if (![input respondsToSelector:@selector(setVoiceProcessingOtherAudioDuckingConfiguration:)]) return;
+    input.voiceProcessingOtherAudioDuckingConfiguration = MLVoiceDuckingConfiguration(settings);
+}
 - (BOOL)configureVoiceProcessingForInput:(AVAudioInputNode *)input settings:(MLAudioSettings)settings error:(NSError **)error {
     if (!settings.enablePreprocessor || _bluetoothA2DPBypass.load()) return YES;
     if (![input setVoiceProcessingEnabled:YES error:error]) return NO;
@@ -925,7 +964,7 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
     input.voiceProcessingAGCEnabled=YES;
     // VoiceIO detects local and remote speech itself. Lower competing media
     // during speech without continuously ducking it throughout the connection.
-    input.voiceProcessingOtherAudioDuckingConfiguration = {YES, AVAudioVoiceProcessingOtherAudioDuckingLevelMid};
+    [self applyVoiceDuckingConfigurationForInput:input settings:settings];
     return YES;
 }
 - (void)syncEncoderControlsWithSettings:(MLAudioSettings)settings {
@@ -1177,9 +1216,8 @@ static inline void MLApplyFadeOut(float *samples, AVAudioFrameCount count) {
         reason==AVAudioSessionRouteChangeReasonOldDeviceUnavailable ||
         reason==AVAudioSessionRouteChangeReasonOverride) {
         AVAudioSession *session=AVAudioSession.sharedInstance;
-        BOOL hasBT=MLSessionHasBluetoothHeadphoneRoute(session);
         MLAudioSettings settings=self.settings;
-        BOOL wantBypass=!settings.preferBluetoothHFP && hasBT;
+        BOOL wantBypass=MLUsesBluetoothA2DPBypass(session, settings.preferBluetoothHFP);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!self->_wantRunning || [self isSessionTransitioning] || self->_interrupted || [self isChangingEngine]) return;
             if (self->_enginePhase==MLAudioEnginePhase::Running && wantBypass!=self->_bluetoothA2DPBypass.load()) {

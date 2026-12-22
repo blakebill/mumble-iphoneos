@@ -350,3 +350,13 @@
 "Server limit" = "服务器上限";
 "Limited by server" = "受服务器限制";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "音频共存";
+"Mix with Other Audio" = "允许与其他应用同时播放";
+"Automatic Voice Ducking" = "自动降低其他应用音量";
+"Ducking Intensity" = "降低音量强度";
+"Medium" = "中";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "已关闭与其他应用同时播放。Mumble 使用麦克风时，其他应用的音频可能会暂停。";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "其他音频可与 Mumble 同时播放。自动降低其他应用音量需要语音处理，因此在原声模式下不可用。";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "其他音频可与 Mumble 同时播放。Bluetooth 耳机使用 iPhone 麦克风和高保真音频时，无法自动降低其他应用音量。";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "其他音频可与 Mumble 同时播放。自动降低其他应用音量已关闭；系统仍可能以最低幅度降低其他音频音量。";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "其他音频可与 Mumble 同时播放。有人说话时，自动降低其他应用音量会降低其他音频的音量（%@）。";

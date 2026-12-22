@@ -350,3 +350,13 @@
 "Server limit" = "サーバーの上限";
 "Limited by server" = "サーバーによる制限あり";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "オーディオの共存";
+"Mix with Other Audio" = "他のオーディオとミックス";
+"Automatic Voice Ducking" = "音声の自動ダッキング";
+"Ducking Intensity" = "ダッキング強度";
+"Medium" = "中";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "他のオーディオとミックスはオフです。Mumble がマイクを使用している間、他のアプリのオーディオは一時停止することがあります。";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "他のオーディオは Mumble と同時に再生できます。音声の自動ダッキングには音声処理が必要なため、オリジナルサウンドでは使用できません。";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "他のオーディオは Mumble と同時に再生できます。Bluetooth ヘッドフォンが iPhone のマイクでハイファイオーディオを使用している間は、音声の自動ダッキングを使用できません。";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "他のオーディオは Mumble と同時に再生できます。音声の自動ダッキングはオフです。システムが他のオーディオを最小レベルで減衰させる場合があります。";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "他のオーディオは Mumble と同時に再生できます。音声の自動ダッキングは、通話中に他のオーディオを下げます (%@)。";

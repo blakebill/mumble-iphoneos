@@ -350,3 +350,13 @@
 "Server limit" = "Limite du serveur";
 "Limited by server" = "Limité par le serveur";
 "%.1f kbit/s" = "%.1f kbit/s";
+"Audio Coexistence" = "Coexistence audio";
+"Mix with Other Audio" = "Mixer avec d'autres sons";
+"Automatic Voice Ducking" = "Atténuation automatique de la voix";
+"Ducking Intensity" = "Intensité de l'atténuation";
+"Medium" = "Moyen";
+"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone." = "Mixer avec d'autres sons est désactivé. L'audio des autres apps peut être mis en pause pendant que Mumble utilise le micro.";
+"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound." = "Les autres sons peuvent être lus en même temps que Mumble. L'atténuation automatique de la voix nécessite le traitement de la voix et n'est donc pas disponible avec Son original.";
+"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone." = "Les autres sons peuvent être lus en même temps que Mumble. L'atténuation automatique de la voix n'est pas disponible lorsque des écouteurs Bluetooth utilisent l'audio Hi-Fi avec le micro de l'iPhone.";
+"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level." = "Les autres sons peuvent être lus en même temps que Mumble. L'atténuation automatique de la voix est désactivée ; le système peut tout de même atténuer les autres sons à un niveau minimal.";
+"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@)." = "Les autres sons peuvent être lus en même temps que Mumble. L'atténuation automatique de la voix baisse les autres sons pendant que les gens parlent (%@).";

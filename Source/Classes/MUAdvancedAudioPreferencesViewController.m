@@ -26,6 +26,8 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
 @interface MUAdvancedAudioPreferencesViewController () {
     BOOL _observingMicrophoneModes;
     NSString *_lastInputFooterText;
+    NSInteger _coexistenceRowCount;
+    NSString *_lastCoexistenceFooterText;
 }
 @end
 
@@ -33,6 +35,10 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
 
 - (id) init {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        _coexistenceRowCount = [self coexistenceRowCount];
+        _lastCoexistenceFooterText = [self audioCoexistenceFooterText];
+    }
     return self;
 }
 
@@ -66,6 +72,8 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
         _observingMicrophoneModes = YES;
     }
     
+    _coexistenceRowCount = [self coexistenceRowCount];
+    _lastCoexistenceFooterText = [self audioCoexistenceFooterText];
     [self.tableView reloadData];
 }
 
@@ -99,6 +107,7 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
 
 - (void)refreshMicrophoneMode {
     [self refreshAudioInputFooterIfNeeded];
+    [self refreshCoexistenceSectionAnimated:NO];
     if (!self.viewIfLoaded.window || ![NSUserDefaults.standardUserDefaults boolForKey:@"AudioPreprocessor"]) return;
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]];
     cell.detailTextLabel.text = [self microphoneModeName];
@@ -167,7 +176,7 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
 #pragma mark - Table view data source
 
 - (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
+    return 5;
 }
 
 - (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -179,6 +188,8 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
         return 2;
     } else if (section == 3) {
         return 1;
+    } else if (section == 4) {
+        return _coexistenceRowCount;
     }
     return 0;
 }
@@ -280,6 +291,45 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
             [celtSwitch addTarget:self action:@selector(opusCodecForceCELTModeChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = celtSwitch;
         }
+    } else if ([indexPath section] == 4) {
+        if ([indexPath row] == 0) {
+            cell.textLabel.text = NSLocalizedString(@"Mix with Other Audio", nil);
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            UISwitch *mixingSwitch = MUAudioSwitch();
+            mixingSwitch.on = [self coexistenceMixingEnabled];
+            mixingSwitch.accessibilityLabel = NSLocalizedString(@"Mix with Other Audio", nil);
+            [mixingSwitch addTarget:self action:@selector(mixingChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = mixingSwitch;
+        } else if ([indexPath row] == 1) {
+            cell.textLabel.text = NSLocalizedString(@"Automatic Voice Ducking", nil);
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            UISwitch *duckingSwitch = MUAudioSwitch();
+            duckingSwitch.on = [defaults boolForKey:@"AudioAutoDucking"];
+            duckingSwitch.accessibilityLabel = NSLocalizedString(@"Automatic Voice Ducking", nil);
+            [duckingSwitch addTarget:self action:@selector(automaticDuckingChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = duckingSwitch;
+        } else if ([indexPath row] == 2) {
+            cell.textLabel.text = NSLocalizedString(@"Ducking Intensity", nil);
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            UIButton *menuButton = [UIButton buttonWithType:UIButtonTypeSystem];
+            UIButtonConfiguration *configuration = [UIButtonConfiguration plainButtonConfiguration];
+            configuration.title = [self duckingIntensityTitle];
+            configuration.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
+            configuration.imagePlacement = NSDirectionalRectEdgeTrailing;
+            configuration.imagePadding = 4;
+            configuration.contentInsets = NSDirectionalEdgeInsetsMake(8, 8, 8, 0);
+            menuButton.configuration = configuration;
+            menuButton.showsMenuAsPrimaryAction = YES;
+            menuButton.menu = [self duckingIntensityMenu];
+            menuButton.accessibilityLabel = NSLocalizedString(@"Ducking Intensity", nil);
+            menuButton.accessibilityValue = [self duckingIntensityTitle];
+            [menuButton sizeToFit];
+            CGRect menuFrame = menuButton.frame;
+            menuFrame.size.width = MAX(menuFrame.size.width, 44);
+            menuFrame.size.height = MAX(menuFrame.size.height, 44);
+            menuButton.frame = menuFrame;
+            cell.accessoryView = menuButton;
+        }
     }
     
     return cell;
@@ -294,6 +344,8 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
         return NSLocalizedString(@"Audio Output", nil);
     } else if (section == 3) {
         return NSLocalizedString(@"Opus Codec", nil);
+    } else if (section == 4) {
+        return NSLocalizedString(@"Audio Coexistence", nil);
     }
     return nil;
 }
@@ -306,6 +358,11 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
     }
     if (section == 3) {
         return NSLocalizedString(@"Leave off for speech. Low-delay encoding trades voice optimization for a shorter codec delay.", nil);
+    }
+    if (section == 4) {
+        NSString *footer = [self audioCoexistenceFooterText];
+        _lastCoexistenceFooterText = footer;
+        return footer;
     }
     return nil;
 }
@@ -331,11 +388,25 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
     [[NSUserDefaults standardUserDefaults] setBool:!sender.on forKey:@"AudioPreprocessor"];
     [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
     [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];
+    [self refreshCoexistenceSectionAnimated:YES];
 }
 
 - (void) bluetoothMicrophoneChanged:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:@"AudioBluetoothHFP"];
     [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
+    [self refreshCoexistenceSectionAnimated:YES];
+}
+
+- (void) mixingChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:@"AudioMixing"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
+    [self refreshCoexistenceSectionAnimated:YES];
+}
+
+- (void) automaticDuckingChanged:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:@"AudioAutoDucking"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
+    [self refreshCoexistenceSectionAnimated:YES];
 }
 
 - (void) micBoostChanged:(UISlider *)sender {
@@ -360,6 +431,89 @@ static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
 
 - (void) audioSubsystemRestarted:(NSNotification *)notification {
     [self refreshMicrophoneMode];
+}
+
+- (BOOL)coexistenceMixingEnabled {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id value = [defaults objectForKey:@"AudioMixing"];
+    return value ? [defaults boolForKey:@"AudioMixing"] : YES;
+}
+
+- (BOOL)coexistenceVoiceProcessingAvailable {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![defaults boolForKey:@"AudioPreprocessor"]) return NO;
+    return ![MLAudio usesBluetoothA2DPBypassForPreferredHFP:[defaults boolForKey:@"AudioBluetoothHFP"]];
+}
+
+- (NSInteger)coexistenceRowCount {
+    if (![self coexistenceMixingEnabled] || ![self coexistenceVoiceProcessingAvailable]) return 1;
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"AudioAutoDucking"] ? 3 : 2;
+}
+
+- (NSString *)duckingIntensityValue {
+    NSString *value = [[NSUserDefaults standardUserDefaults] stringForKey:@"AudioDuckingIntensity"];
+    if ([value isEqualToString:@"low"]) return @"low";
+    if ([value isEqualToString:@"high"]) return @"high";
+    return @"medium";
+}
+
+- (NSString *)duckingIntensityTitle {
+    NSString *value = [self duckingIntensityValue];
+    if ([value isEqualToString:@"low"]) return NSLocalizedString(@"Low", nil);
+    if ([value isEqualToString:@"high"]) return NSLocalizedString(@"High", nil);
+    return NSLocalizedString(@"Medium", nil);
+}
+
+- (NSString *)audioCoexistenceFooterText {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![self coexistenceMixingEnabled]) {
+        return NSLocalizedString(@"Mix with Other Audio is off. Audio from other apps may pause while Mumble uses the microphone.", nil);
+    }
+    if (![defaults boolForKey:@"AudioPreprocessor"]) {
+        return NSLocalizedString(@"Other audio can play alongside Mumble. Automatic voice ducking requires voice processing, so it is unavailable with Original Sound.", nil);
+    }
+    if ([MLAudio usesBluetoothA2DPBypassForPreferredHFP:[defaults boolForKey:@"AudioBluetoothHFP"]]) {
+        return NSLocalizedString(@"Other audio can play alongside Mumble. Automatic voice ducking is unavailable while Bluetooth headphones use Hi-Fi audio with the iPhone microphone.", nil);
+    }
+    if (![defaults boolForKey:@"AudioAutoDucking"]) {
+        return NSLocalizedString(@"Other audio can play alongside Mumble. Automatic voice ducking is off; the system may still attenuate other audio at a minimum level.", nil);
+    }
+    return [NSString stringWithFormat:NSLocalizedString(@"Other audio can play alongside Mumble. Automatic voice ducking lowers other audio while people speak (%@).", nil), [self duckingIntensityTitle]];
+}
+
+- (void)refreshCoexistenceSectionAnimated:(BOOL)animated {
+    NSInteger newCount = [self coexistenceRowCount];
+    NSString *footer = [self audioCoexistenceFooterText];
+    BOOL changed = newCount != _coexistenceRowCount || ![_lastCoexistenceFooterText isEqualToString:footer];
+    _coexistenceRowCount = newCount;
+    _lastCoexistenceFooterText = footer;
+    if (!changed || !self.viewIfLoaded.window) return;
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:4] withRowAnimation:animated ? UITableViewRowAnimationAutomatic : UITableViewRowAnimationNone];
+}
+
+- (UIMenu *)duckingIntensityMenu {
+    __weak MUAdvancedAudioPreferencesViewController *weakSelf = self;
+    NSString *selected = [self duckingIntensityValue];
+    NSArray<NSString *> *values = @[@"low", @"medium", @"high"];
+    NSArray<NSString *> *titles = @[NSLocalizedString(@"Low", nil), NSLocalizedString(@"Medium", nil), NSLocalizedString(@"High", nil)];
+    NSMutableArray<UIMenuElement *> *actions = [NSMutableArray arrayWithCapacity:values.count];
+    for (NSUInteger index = 0; index < values.count; ++index) {
+        NSString *value = values[index];
+        UIAction *action = [UIAction actionWithTitle:titles[index] image:nil identifier:value handler:^(UIAction *selectedAction) {
+            (void)selectedAction;
+            [weakSelf duckingIntensitySelected:value];
+        }];
+        action.state = [selected isEqualToString:value] ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:action];
+    }
+    return [UIMenu menuWithTitle:NSLocalizedString(@"Ducking Intensity", nil) image:nil identifier:nil options:UIMenuOptionsSingleSelection children:actions];
+}
+
+- (void)duckingIntensitySelected:(NSString *)intensity {
+    if ([[self duckingIntensityValue] isEqualToString:intensity]) return;
+    [[NSUserDefaults standardUserDefaults] setObject:intensity forKey:@"AudioDuckingIntensity"];
+    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
+    [self refreshCoexistenceSectionAnimated:YES];
 }
 
 @end
