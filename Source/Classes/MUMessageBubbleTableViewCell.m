@@ -1,2774 +1,1243 @@
 // Copyright 2009-2026 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-//
-// Third-party open-source attributions (see Resources/Legal.html):
-// - Bundled `TextSpeckle.png` particle sprite and `CAEmitterLayer` spoiler parameters adapted from
-//   SpoilerViewExample (https://github.com/artemnovichkov/SpoilerViewExample),
-//   Copyright (c) 2023 Artem Novichkov, licensed under the MIT License.
-// - 9-slice stretchable bubble transition (`ChatMessageBackground`) and word-segmented dust reveal
-//   choreography (`InvisibleInkDustNode`) adapted with attribution from Telegram for iOS
-//   (https://github.com/TelegramMessenger/Telegram-iOS), Copyright (c) Telegram Messenger Inc.
+// Use of this source code is governed by the BSD-style license in LICENSE.
+// Third-party attributions (see Resources/Legal.txt):
+// - `TextSpeckle.png` & CAEmitterLayer spoiler parameters adapted from SpoilerViewExample (MIT, Artem Novichkov).
+// - 9-slice bubble transition (`ChatMessageBackground`) & word-segmented dust reveal (`InvisibleInkDustNode`)
+//   adapted from Telegram for iOS (Copyright Telegram Messenger Inc.).
 
 #import "MUMessageBubbleTableViewCell.h"
+#import "MUInterface.h"
+#import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
-#import <objc/message.h>
 #import <dlfcn.h>
 #import <arpa/inet.h>
 
-static const CGFloat MUMessageInset = 12.0;
-static const CGFloat MUMessagePaddingH = 12.0;
-static const CGFloat MUMessagePaddingV = 7.5;
-static const CGFloat MUMessageTailWidth = 6.0;
-static const CGFloat MUMessageTailDrop = 1.5;
-static const CGFloat MURichLinkCardHeight = 62.0;
+static const CGFloat MUMessageInset = 12.0, MUMessagePaddingH = 12.0, MUMessagePaddingV = 7.5;
+static const CGFloat MUMessageTailWidth = 6.0, MUMessageTailDrop = 1.5, MURichLinkCardHeight = 62.0;
 
-static inline void MUConfigureProMotionAnimation(CAAnimation *anim) {
-    anim.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
+static inline void MUAfter(CFTimeInterval sec, dispatch_block_t b) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), b); }
+static inline void MUAddCellSpring(CALayer *l, NSString *k, NSString *kp, id f, id t, CGFloat st, CGFloat d, CFTimeInterval dur) { [l addAnimation:MUMakeProMotionSpring(kp, f, t, st, d, dur, NO, 0.0, NO) forKey:k]; }
+static inline BOOL MUSetFrameVisible(UIView *v, CGRect f, BOOL vis) { v.hidden = !vis; if (vis && !CGRectEqualToRect(v.frame, f)) v.frame = f; return vis; }
+static inline CGFloat MUAlignX(BOOL rightSide, CGFloat x, CGFloat boxW, CGFloat itemW) { return rightSide ? (x + boxW - itemW) : x; }
+static inline void MUCurve(UIBezierPath *p, CGFloat x, CGFloat y, CGFloat c1x, CGFloat c1y, CGFloat c2x, CGFloat c2y) { [p addCurveToPoint:CGPointMake(x, y) controlPoint1:CGPointMake(c1x, c1y) controlPoint2:CGPointMake(c2x, c2y)]; }
+
+static void MUAddRectMorphSprings(CALayer *l, NSString *pfx, CGRect f, CGRect t, CFTimeInterval hDur, CFTimeInterval vDur) {
+    MUAddCellSpring(l, [pfx stringByAppendingString:@"W"], @"bounds.size.width", @(f.size.width), @(t.size.width), 400.0, 40.0, hDur);
+    MUAddCellSpring(l, [pfx stringByAppendingString:@"H"], @"bounds.size.height", @(f.size.height), @(t.size.height), 300.0, 26.0, vDur);
+    MUAddCellSpring(l, [pfx stringByAppendingString:@"X"], @"position.x", @(CGRectGetMidX(f)), @(CGRectGetMidX(t)), 400.0, 40.0, hDur);
+    MUAddCellSpring(l, [pfx stringByAppendingString:@"Y"], @"position.y", @(CGRectGetMidY(f)), @(CGRectGetMidY(t)), 300.0, 26.0, vDur);
 }
-
-static CASpringAnimation *MUTelegramCellSpringAnimation(NSString *keyPath,
-                                                        CGFloat mass,
-                                                        CGFloat stiffness,
-                                                        CGFloat damping,
-                                                        CFTimeInterval targetDuration) {
-    CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:keyPath];
-    spring.mass = mass;
-    spring.stiffness = stiffness;
-    spring.damping = damping;
-    spring.initialVelocity = 0.0;
-    CFTimeInterval safeTarget = MAX(0.04, targetDuration);
-    CFTimeInterval naturalSettling = spring.settlingDuration > 0.01 ? spring.settlingDuration : safeTarget;
-    spring.duration = naturalSettling;
-    spring.speed = (float)(naturalSettling / safeTarget);
-    MUConfigureProMotionAnimation(spring);
-    return spring;
+static CAKeyframeAnimation *MUMakeKeyframe(NSString *kp, NSArray *vals, NSArray<NSNumber *> *times, CFTimeInterval dur, NSArray<CAMediaTimingFunction *> *funcs, BOOL add) {
+    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:kp];
+    a.values = vals; a.keyTimes = times; a.duration = dur; a.additive = add; if (funcs) a.timingFunctions = funcs;
+    MUConfigureProMotion(a); return a;
+}
+static void MUStartRadialSpotMask(UIView *host, UIView *maskBox, UIImageView *spot, UIImage *img, CGSize emitSz, CGPoint anchor, CGPoint pos, CGFloat scale, CFTimeInterval dur, NSString *scaleKey, UIView *fadeView, NSString *fadeKey, float f0, float f1) {
+    CGSize sz = CGSizeMake(MAX(1.0, emitSz.width), MAX(1.0, emitSz.height));
+    MUDisableActions(^{
+        maskBox.frame = host.bounds; spot.image = img; spot.alpha = 1.0;
+        spot.layer.anchorPoint = CGPointMake(anchor.x / sz.width, anchor.y / sz.height);
+        spot.bounds = CGRectMake(0.0, 0.0, sz.width * 3.0, sz.height * 3.0); spot.layer.position = pos;
+        if (fadeView != spot) { fadeView.frame = maskBox.bounds; fadeView.alpha = f1; }
+        host.maskView = maskBox;
+    });
+    MUAddBasicAnim(spot.layer, scaleKey, @"transform.scale", @(0.3333), @(scale), dur, kCAMediaTimingFunctionEaseInEaseOut, YES, nil);
+    MUAddBasicAnim(fadeView.layer, fadeKey, @"opacity", @(f0), @(f1), 0.15, nil, NO, nil);
+}
+static inline UIImage *MURenderImage(CGSize sz, CGFloat scale, void (^draw)(UIGraphicsImageRendererContext *ctx)) {
+    UIGraphicsImageRendererFormat *f = scale > 0.0 ? [UIGraphicsImageRendererFormat defaultFormat] : [UIGraphicsImageRendererFormat preferredFormat];
+    if (scale > 0.0) f.scale = scale; f.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:sz format:f] imageWithActions:draw];
+}
+static inline UIImageView *MUSymbolImageView(NSString *sym, CGFloat pt, UIImageSymbolWeight w, UIColor *tint, CGFloat alpha) {
+    UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:pt weight:w]]];
+    iv.tintColor = tint; iv.alpha = alpha; return iv;
+}
+static NSArray<NSValue *> *MUOffsetRectValues(NSArray<NSValue *> *rects, CGFloat dx, CGFloat dy) {
+    NSMutableArray<NSValue *> *out = [NSMutableArray arrayWithCapacity:rects.count];
+    for (NSValue *v in rects) { CGRect r = v.CGRectValue; if (!CGRectIsEmpty(r)) [out addObject:[NSValue valueWithCGRect:CGRectOffset(r, dx, dy)]]; }
+    return out;
 }
 
 @implementation MUMessageCellConfiguration
 @end
 
-// Emits an identical 9-segment Bezier topology whether tailed or grouped-tailless,
-// modeled after Telegram-iOS's fluid continuous bubble + corner tail silhouette.
-static UIBezierPath *MUMessageBubblePathWithCluster(CGSize size, BOOL rightSide, BOOL groupedTop, BOOL groupedBottom) {
-    CGFloat left = MUMessageTailWidth;
-    CGFloat right = MAX(left + 8.0, size.width - MUMessageTailWidth);
-    CGFloat height = MAX(8.0, size.height - (groupedBottom ? 0.0 : MUMessageTailDrop));
-    CGFloat tailBottom = height + MUMessageTailDrop;
-
-    CGFloat rOuter = MIN(17.0, MIN((right - left) * 0.5, height * 0.5));
-    CGFloat rInnerTop = groupedTop ? MIN(5.5, rOuter) : rOuter;
-    CGFloat rInnerBot = groupedBottom ? MIN(5.5, rOuter) : rOuter;
-    CGFloat k = 0.55228475;
-
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    [path moveToPoint:CGPointMake(left + rOuter, 0)];
-    [path addLineToPoint:CGPointMake(right - rInnerTop, 0)];
-    [path addCurveToPoint:CGPointMake(right, rInnerTop)
-            controlPoint1:CGPointMake(right - rInnerTop * (1.0 - k), 0)
-            controlPoint2:CGPointMake(right, rInnerTop * (1.0 - k))];
-
-    if (!groupedBottom) {
-        CGFloat tailStart = MAX(rInnerTop, height - 13.0);
-        [path addLineToPoint:CGPointMake(right, tailStart)];
-        [path addCurveToPoint:CGPointMake(right + MUMessageTailWidth, tailBottom - 0.5)
-                controlPoint1:CGPointMake(right, height - 3.2)
-                controlPoint2:CGPointMake(right + 2.2, tailBottom - 1.2)];
-        [path addCurveToPoint:CGPointMake(right - 8.5, height - 2.2)
-                controlPoint1:CGPointMake(right + 1.2, tailBottom + 0.6)
-                controlPoint2:CGPointMake(right - 4.2, height + 0.6)];
-        [path addCurveToPoint:CGPointMake(right - rOuter, height)
-                controlPoint1:CGPointMake(right - 11.5, height - 0.3)
-                controlPoint2:CGPointMake(right - rOuter + 3.2, height)];
+// Identical 9-segment Bezier topology whether tailed or grouped-tailless (Telegram-iOS silhouette).
+static UIBezierPath *MUMessageBubblePathWithCluster(CGSize sz, BOOL rightSide, BOOL gTop, BOOL gBot) {
+    CGFloat l = MUMessageTailWidth, r = MAX(l + 8.0, sz.width - MUMessageTailWidth);
+    CGFloat h = MAX(8.0, sz.height - (gBot ? 0.0 : MUMessageTailDrop)), tb = h + MUMessageTailDrop;
+    CGFloat rO = MIN(17.0, MIN((r - l) * 0.5, h * 0.5)), rT = gTop ? MIN(5.5, rO) : rO, rB = gBot ? MIN(5.5, rO) : rO, ik = 1.0 - 0.55228475;
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(l + rO, 0)]; [p addLineToPoint:CGPointMake(r - rT, 0)];
+    MUCurve(p, r, rT, r - rT * ik, 0, r, rT * ik);
+    if (!gBot) {
+        [p addLineToPoint:CGPointMake(r, MAX(rT, h - 13.0))];
+        MUCurve(p, r + MUMessageTailWidth, tb - 0.5, r, h - 3.2, r + 2.2, tb - 1.2);
+        MUCurve(p, r - 8.5, h - 2.2, r + 1.2, tb + 0.6, r - 4.2, h + 0.6);
+        MUCurve(p, r - rO, h, r - 11.5, h - 0.3, r - rO + 3.2, h);
     } else {
-        [path addLineToPoint:CGPointMake(right, height - rInnerBot)];
-        [path addCurveToPoint:CGPointMake(right, height - rInnerBot * 0.55)
-                controlPoint1:CGPointMake(right, height - rInnerBot * 0.85)
-                controlPoint2:CGPointMake(right, height - rInnerBot * 0.70)];
-        [path addCurveToPoint:CGPointMake(right - rInnerBot * 0.45, height)
-                controlPoint1:CGPointMake(right, height - rInnerBot * 0.20)
-                controlPoint2:CGPointMake(right - rInnerBot * 0.20, height)];
-        [path addCurveToPoint:CGPointMake(right - rInnerBot, height)
-                controlPoint1:CGPointMake(right - rInnerBot * 0.65, height)
-                controlPoint2:CGPointMake(right - rInnerBot * 0.85, height)];
+        [p addLineToPoint:CGPointMake(r, h - rB)];
+        MUCurve(p, r, h - rB * 0.55, r, h - rB * 0.85, r, h - rB * 0.70);
+        MUCurve(p, r - rB * 0.45, h, r, h - rB * 0.20, r - rB * 0.20, h);
+        MUCurve(p, r - rB, h, r - rB * 0.65, h, r - rB * 0.85, h);
     }
-
-    [path addLineToPoint:CGPointMake(left + rOuter, height)];
-    [path addCurveToPoint:CGPointMake(left, height - rOuter)
-            controlPoint1:CGPointMake(left + rOuter * (1.0 - k), height)
-            controlPoint2:CGPointMake(left, height - rOuter * (1.0 - k))];
-    [path addLineToPoint:CGPointMake(left, rOuter)];
-    [path addCurveToPoint:CGPointMake(left + rOuter, 0)
-            controlPoint1:CGPointMake(left, rOuter * (1.0 - k))
-            controlPoint2:CGPointMake(left + rOuter * (1.0 - k), 0)];
-    [path closePath];
-
-    if (!rightSide) {
-        [path applyTransform:CGAffineTransformMake(-1, 0, 0, 1, size.width, 0)];
-    }
-    return path;
+    [p addLineToPoint:CGPointMake(l + rO, h)]; MUCurve(p, l, h - rO, l + rO * ik, h, l, h - rO * ik);
+    [p addLineToPoint:CGPointMake(l, rO)]; MUCurve(p, l + rO, 0, l, rO * ik, l + rO * ik, 0);
+    [p closePath];
+    if (!rightSide) [p applyTransform:CGAffineTransformMake(-1, 0, 0, 1, sz.width, 0)];
+    return p;
 }
 
-static BOOL MUCharacterSequenceIsEmoji(NSString *cluster) {
-    if (!cluster.length) return NO;
-    const UTF32Char *scalars = NULL;
-    NSData *utf32 = [cluster dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
-    if (!utf32.length) return NO;
-    scalars = (const UTF32Char *)utf32.bytes;
-    NSUInteger count = utf32.length / sizeof(UTF32Char);
-    BOOL hasEmojiScalar = NO;
-    for (NSUInteger i = 0; i < count; i++) {
-        UTF32Char c = scalars[i];
-        if ((c >= 0x1F300 && c <= 0x1FAFF) ||
-            (c >= 0x1F1E6 && c <= 0x1F1FF) ||
-            (c >= 0x2600 && c <= 0x27BF) ||
-            (c >= 0x1F000 && c <= 0x1F02F) ||
-            (c >= 0x1F600 && c <= 0x1F64F) ||
-            (c >= 0x1F680 && c <= 0x1F6FF) ||
-            (c >= 0x1F900 && c <= 0x1F9FF) ||
-            c == 0x20E3 || c == 0xFE0F || c == 0x2764 || c == 0x2728 ||
-            c == 0x2B50 || c == 0x231A || c == 0x231B || c == 0x23F0 || c == 0x23F3) {
-            hasEmojiScalar = YES;
-            break;
-        }
-    }
-    if (!hasEmojiScalar) return NO;
-    // Reject plain ASCII digits/symbols with accidental FE0F unless keycap 20E3 is present
-    if (count == 1 && scalars[0] < 0x80) return NO;
-    return YES;
+static inline BOOL MUIsEmojiBaseScalar(uint32_t c) {
+    return (c >= 0x1F300 && c <= 0x1FAFF) || (c >= 0x2600 && c <= 0x27BF) || (c >= 0x1F000 && c <= 0x1F02F) ||
+           (c >= 0x23E9 && c <= 0x23FA) || c == 0x2B50 || c == 0x2B55 || c == 0x231A || c == 0x231B;
 }
 
-// Returns 1..3 when a message consists purely of 1 to 3 emojis (renders borderless Jumbo Emoji like iMessage)
+// Zero-alloc stack scanner returning 1..3 when text consists purely of 1..3 emojis (Jumbo Emoji).
 static NSUInteger MUJumboEmojiCount(NSString *text) {
-    if (!text.length || text.length > 36) return 0;
-    NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!trimmed.length) return 0;
-
-    __block NSUInteger emojiCount = 0;
-    __block BOOL invalid = NO;
-    [trimmed enumerateSubstringsInRange:NSMakeRange(0, trimmed.length)
-                                options:NSStringEnumerationByComposedCharacterSequences
-                             usingBlock:^(NSString *substring, NSRange substringRange, NSRange enclosingRange, BOOL *stop) {
-        if ([substring stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length == 0) {
-            return;
+    NSUInteger len = text.length; if (!len || len > 36) return 0;
+    unichar buf[36]; [text getCharacters:buf range:NSMakeRange(0, len)];
+    if ((buf[0] >= 'A' && buf[0] <= 'Z') || (buf[0] >= 'a' && buf[0] <= 'z')) return 0;
+    uint32_t cps[36]; NSUInteger n = 0, count = 0;
+    for (NSUInteger i = 0; i < len; ) {
+        unichar u = buf[i++];
+        cps[n++] = (u >= 0xD800 && u <= 0xDBFF && i < len && buf[i] >= 0xDC00 && buf[i] <= 0xDFFF)
+            ? (0x10000u + (((uint32_t)(u - 0xD800) << 10) | (uint32_t)(buf[i++] - 0xDC00))) : u;
+    }
+    for (NSUInteger i = 0; i < n; ) {
+        uint32_t c = cps[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x00A0 || c == 0x200B) { i++; continue; }
+        if ((c >= '0' && c <= '9') || c == '#' || c == '*') {
+            NSUInteger j = i + 1 + (i + 1 < n && cps[i + 1] == 0xFE0F ? 1 : 0);
+            if (j < n && cps[j] == 0x20E3) { i = j + 1; if (++count > 3) return 0; continue; }
+            return 0;
         }
-        if (!MUCharacterSequenceIsEmoji(substring)) {
-            invalid = YES;
-            *stop = YES;
-            return;
+        if (c >= 0x1F1E6 && c <= 0x1F1FF) {
+            if (i + 1 < n && cps[i + 1] >= 0x1F1E6 && cps[i + 1] <= 0x1F1FF) { i += 2; if (++count > 3) return 0; continue; }
+            return 0;
         }
-        emojiCount++;
-        if (emojiCount > 3) {
-            invalid = YES;
-            *stop = YES;
+        if (!MUIsEmojiBaseScalar(c)) {
+            if (c >= 0x80 && i + 1 < n && cps[i + 1] == 0xFE0F) { i += 2; if (++count > 3) return 0; continue; }
+            return 0;
         }
-    }];
-    return (!invalid && emojiCount >= 1 && emojiCount <= 3) ? emojiCount : 0;
+        for (i++; i < n; ) {
+            uint32_t nx = cps[i];
+            if (nx == 0xFE0F || nx == 0xFE0E || nx == 0x20E3 || (nx >= 0x1F3FB && nx <= 0x1F3FF) || (nx >= 0xE0020 && nx <= 0xE007F)) i++;
+            else if (nx == 0x200D && i + 1 < n && MUIsEmojiBaseScalar(cps[i + 1])) i += 2;
+            else break;
+        }
+        if (++count > 3) return 0;
+    }
+    return count;
 }
 
-#pragma mark - 120Hz GPU 9-Slice Bubble Background View (Ported from Telegram-iOS ChatMessageBackground.swift)
-
-static UIImage *MUBubbleStretchableTemplateImage(BOOL rightSide, BOOL groupedTop, BOOL groupedBottom) {
-    static UIImage *sTemplates[8];
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
-        fmt.scale = 3.0;
-        fmt.opaque = NO;
-        for (int idx = 0; idx < 8; idx++) {
-            BOOL rSide = (idx & 4) != 0;
-            BOOL gTop  = (idx & 2) != 0;
-            BOOL gBot  = (idx & 1) != 0;
-            CGSize tplSize = CGSizeMake(50.0, gBot ? 35.0 : 36.5);
-            UIImage *raw = [[[UIGraphicsImageRenderer alloc] initWithSize:tplSize format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-                [[UIColor whiteColor] setFill];
-                [MUMessageBubblePathWithCluster(tplSize, rSide, gTop, gBot) fill];
-            }];
-            UIEdgeInsets caps = UIEdgeInsetsMake(17.0, 24.0, gBot ? 17.0 : 18.5, 24.0);
-            sTemplates[idx] = [[raw resizableImageWithCapInsets:caps resizingMode:UIImageResizingModeStretch] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+static UIColor *MUOutgoingGradientColorForStep(BOOL dark, NSInteger step) {
+    static UIColor *sGradientLUT[2][33]; static dispatch_once_t o;
+    dispatch_once(&o, ^{
+        const CGFloat rT[2] = {0.15, 0.14}, gT[2] = {0.65, 0.60}, bT[2] = {1.00, 1.00}, rB[2] = {0.00, 0.04}, gB[2] = {0.43, 0.39}, bB[2] = {0.98, 0.96};
+        for (int d = 0; d < 2; d++) for (int i = 0; i <= 32; i++) {
+            CGFloat t = (CGFloat)i / 32.0;
+            sGradientLUT[d][i] = [UIColor colorWithRed:rT[d] + (rB[d] - rT[d]) * t green:gT[d] + (gB[d] - gT[d]) * t blue:bB[d] + (bT[d] - bB[d]) * (1.0 - t) alpha:1.0];
         }
     });
-    int key = (rightSide ? 4 : 0) | (groupedTop ? 2 : 0) | (groupedBottom ? 1 : 0);
-    return sTemplates[key];
+    return sGradientLUT[dark ? 1 : 0][step < 0 ? 0 : (step > 32 ? 32 : step)];
 }
 
-@interface MUMessageBubbleBackgroundView : UIView {
-    UIImageView *_imageView;
-    BOOL _hasConfiguredShape;
-    BOOL _rightSide;
-    BOOL _groupedTop;
-    BOOL _groupedBottom;
-    UIBezierPath *_cachedPath;
-    CGSize _cachedPathSize;
+#pragma mark - 120Hz GPU 9-Slice Bubble Background View
+
+static UIImage *MUBubbleStretchableTemplateImage(BOOL rightSide, BOOL gTop, BOOL gBot) {
+    static UIImage *sTpl[8]; static dispatch_once_t o;
+    dispatch_once(&o, ^{
+        for (int idx = 0; idx < 8; idx++) {
+            BOOL rs = (idx & 4) != 0, gt = (idx & 2) != 0, gb = (idx & 1) != 0;
+            CGSize sz = CGSizeMake(50.0, gb ? 35.0 : 36.5);
+            UIImage *raw = MURenderImage(sz, 3.0, ^(UIGraphicsImageRendererContext *ctx) { [UIColor.whiteColor setFill]; [MUMessageBubblePathWithCluster(sz, rs, gt, gb) fill]; });
+            sTpl[idx] = [[raw resizableImageWithCapInsets:UIEdgeInsetsMake(17.0, 24.0, gb ? 17.0 : 18.5, 24.0) resizingMode:UIImageResizingModeStretch] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        }
+    });
+    return sTpl[(rightSide ? 4 : 0) | (gTop ? 2 : 0) | (gBot ? 1 : 0)];
 }
-- (void)setFillColor:(UIColor *)color
-           rightSide:(BOOL)rightSide
-          groupedTop:(BOOL)groupedTop
-       groupedBottom:(BOOL)groupedBottom
-        animateMorph:(BOOL)animateMorph;
-- (void)animateFromCapsuleSize:(CGSize)capsuleSize
-              initialFillColor:(UIColor *)initialFillColor
-            horizontalDuration:(CFTimeInterval)horizontalDuration
-              verticalDuration:(CFTimeInterval)verticalDuration;
-- (UIBezierPath *)currentBubblePath;
+
+@interface MUMessageBubbleBackgroundView : UIView
 @end
-
-@implementation MUMessageBubbleBackgroundView
-
+@implementation MUMessageBubbleBackgroundView {
+    UIImageView *_imageView; BOOL _hasConfiguredShape, _rightSide, _groupedTop, _groupedBottom;
+    UIBezierPath *_cachedPath; CGSize _cachedPathSize;
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.opaque = NO;
-        self.userInteractionEnabled = NO;
-        self.clipsToBounds = NO;
+        self.opaque = NO; self.userInteractionEnabled = NO; self.clipsToBounds = NO;
         _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
         _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        _imageView.userInteractionEnabled = NO;
-        [self addSubview:_imageView];
+        _imageView.userInteractionEnabled = NO; [self addSubview:_imageView];
     }
     return self;
 }
-
 - (UIBezierPath *)currentBubblePath {
-    CGSize size = self.bounds.size;
-    if (size.width <= 2 * MUMessageTailWidth || size.height <= 4.0) return nil;
-    if (!_cachedPath || !CGSizeEqualToSize(_cachedPathSize, size)) {
-        _cachedPathSize = size;
-        _cachedPath = MUMessageBubblePathWithCluster(size, _rightSide, _groupedTop, _groupedBottom);
-    }
+    CGSize sz = self.bounds.size; if (sz.width <= 2.0 * MUMessageTailWidth || sz.height <= 4.0) return nil;
+    if (!_cachedPath || !CGSizeEqualToSize(_cachedPathSize, sz)) { _cachedPathSize = sz; _cachedPath = MUMessageBubblePathWithCluster(sz, _rightSide, _groupedTop, _groupedBottom); }
     return _cachedPath;
 }
-
-- (void)setFillColor:(UIColor *)color
-           rightSide:(BOOL)rightSide
-          groupedTop:(BOOL)groupedTop
-       groupedBottom:(BOOL)groupedBottom
-        animateMorph:(BOOL)animateMorph {
-    BOOL shapeChanged = (!_hasConfiguredShape || _rightSide != rightSide || _groupedTop != groupedTop || _groupedBottom != groupedBottom);
-    UIImage *previousImage = _imageView.image;
-    UIColor *previousTint = _imageView.tintColor;
-
-    _hasConfiguredShape = YES;
-    _rightSide = rightSide;
-    _groupedTop = groupedTop;
-    _groupedBottom = groupedBottom;
-
-    if (color && ![_imageView.tintColor isEqual:color]) {
-        _imageView.tintColor = color;
-    }
-
-    if (shapeChanged) {
-        _cachedPath = nil;
-        UIImage *nextImage = MUBubbleStretchableTemplateImage(rightSide, groupedTop, groupedBottom);
-        if (animateMorph && previousImage && previousImage != nextImage && !CGRectIsEmpty(self.bounds) && !UIAccessibilityIsReduceMotionEnabled()) {
-            UIImageView *ghostView = [[UIImageView alloc] initWithFrame:_imageView.frame];
-            ghostView.image = previousImage;
-            ghostView.tintColor = previousTint ?: color;
-            ghostView.userInteractionEnabled = NO;
-            [self addSubview:ghostView];
-
-            _imageView.image = nextImage;
-
-            CABasicAnimation *fadeIn = [CABasicAnimation animationWithKeyPath:@"opacity"];
-            fadeIn.fromValue = @(0.0f);
-            fadeIn.toValue = @(1.0f);
-            fadeIn.duration = 0.20;
-            MUConfigureProMotionAnimation(fadeIn);
-            [_imageView.layer addAnimation:fadeIn forKey:@"tgTailFadeIn"];
-
-            CABasicAnimation *fadeOut = [CABasicAnimation animationWithKeyPath:@"opacity"];
-            fadeOut.fromValue = @(1.0f);
-            fadeOut.toValue = @(0.0f);
-            fadeOut.duration = 0.22;
-            fadeOut.fillMode = kCAFillModeForwards;
-            fadeOut.removedOnCompletion = NO;
-            MUConfigureProMotionAnimation(fadeOut);
-            [CATransaction begin];
-            [CATransaction setCompletionBlock:^{
-                [ghostView removeFromSuperview];
-            }];
-            [ghostView.layer addAnimation:fadeOut forKey:@"tgTailFadeOut"];
-            [CATransaction commit];
-        } else {
-            _imageView.image = nextImage;
-        }
-    }
+- (void)setFillColor:(UIColor *)color rightSide:(BOOL)rs groupedTop:(BOOL)gt groupedBottom:(BOOL)gb animateMorph:(BOOL)morph {
+    BOOL changed = (!_hasConfiguredShape || _rightSide != rs || _groupedTop != gt || _groupedBottom != gb);
+    UIImage *prev = _imageView.image; UIColor *prevTint = _imageView.tintColor;
+    _hasConfiguredShape = YES; _rightSide = rs; _groupedTop = gt; _groupedBottom = gb;
+    if (color && ![_imageView.tintColor isEqual:color]) _imageView.tintColor = color;
+    if (!changed) return;
+    _cachedPath = nil; UIImage *next = MUBubbleStretchableTemplateImage(rs, gt, gb);
+    if (morph && prev && prev != next && !CGRectIsEmpty(self.bounds) && !UIAccessibilityIsReduceMotionEnabled()) {
+        UIImageView *ghost = [[UIImageView alloc] initWithFrame:_imageView.frame];
+        ghost.image = prev; ghost.tintColor = prevTint ?: color; ghost.userInteractionEnabled = NO;
+        [self addSubview:ghost]; _imageView.image = next;
+        MUAddBasicAnim(_imageView.layer, @"tgTailFadeIn", @"opacity", @0.0f, @1.0f, 0.20, nil, NO, nil);
+        MUAddBasicAnim(ghost.layer, @"tgTailFadeOut", @"opacity", @1.0f, @0.0f, 0.22, nil, YES, ^{ [ghost removeFromSuperview]; });
+    } else _imageView.image = next;
 }
-
-// Direct 120Hz GPU port of Telegram-iOS ChatMessageBackground.swift `animateFrom(sourceView:transition:)` (lines 407-426)
-- (void)animateFromCapsuleSize:(CGSize)capsuleSize
-              initialFillColor:(UIColor *)initialFillColor
-            horizontalDuration:(CFTimeInterval)horizontalDuration
-              verticalDuration:(CFTimeInterval)verticalDuration {
-    CGSize targetSize = self.bounds.size;
-    if (targetSize.width <= 2.0 * MUMessageTailWidth || targetSize.height <= 4.0) return;
-
-    CGFloat yDelta = targetSize.height - capsuleSize.height;
-    CGRect sourceCapsuleBodyRect = CGRectMake(MUMessageTailWidth, yDelta, capsuleSize.width, capsuleSize.height);
-    CGRect targetBodyRect = CGRectMake(MUMessageTailWidth,
-                                       0.0,
-                                       MAX(8.0, targetSize.width - 2.0 * MUMessageTailWidth),
-                                       MAX(8.0, targetSize.height - (_groupedBottom ? 0.0 : MUMessageTailDrop)));
-    CGRect sourceImageRect = CGRectMake(0.0, yDelta, capsuleSize.width + 2.0 * MUMessageTailWidth, capsuleSize.height);
-    CGRect targetImageRect = CGRectMake(0.0, 0.0, targetSize.width, targetSize.height);
-
-    UIView *sourceCapsuleView = [[UIView alloc] initWithFrame:sourceCapsuleBodyRect];
-    sourceCapsuleView.userInteractionEnabled = NO;
-    sourceCapsuleView.backgroundColor = initialFillColor ?: UIColor.secondarySystemFillColor;
-    sourceCapsuleView.layer.cornerRadius = MIN(18.0, capsuleSize.height * 0.5);
-    sourceCapsuleView.layer.cornerCurve = kCACornerCurveContinuous;
-    [self addSubview:sourceCapsuleView];
-
-    // 1. Target 9-slice bubble image fades in (0.10s) and stretches smoothly on GPU from sourceImageRect -> targetImageRect
-    CABasicAnimation *imgAlpha = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    imgAlpha.fromValue = @(0.0f);
-    imgAlpha.toValue = @(1.0f);
-    imgAlpha.duration = 0.10;
-    MUConfigureProMotionAnimation(imgAlpha);
-    [_imageView.layer addAnimation:imgAlpha forKey:@"tgBgAlphaIn"];
-
-    CASpringAnimation *imgBoundsW = MUTelegramCellSpringAnimation(@"bounds.size.width", 1.0, 400.0, 40.0, horizontalDuration);
-    imgBoundsW.fromValue = @(sourceImageRect.size.width);
-    imgBoundsW.toValue = @(targetImageRect.size.width);
-    [_imageView.layer addAnimation:imgBoundsW forKey:@"tgBgBoundsW"];
-
-    CASpringAnimation *imgBoundsH = MUTelegramCellSpringAnimation(@"bounds.size.height", 1.0, 300.0, 26.0, verticalDuration);
-    imgBoundsH.fromValue = @(sourceImageRect.size.height);
-    imgBoundsH.toValue = @(targetImageRect.size.height);
-    [_imageView.layer addAnimation:imgBoundsH forKey:@"tgBgBoundsH"];
-
-    CASpringAnimation *imgPosX = MUTelegramCellSpringAnimation(@"position.x", 1.0, 400.0, 40.0, horizontalDuration);
-    imgPosX.fromValue = @(CGRectGetMidX(sourceImageRect));
-    imgPosX.toValue = @(CGRectGetMidX(targetImageRect));
-    [_imageView.layer addAnimation:imgPosX forKey:@"tgBgPosX"];
-
-    CASpringAnimation *imgPosY = MUTelegramCellSpringAnimation(@"position.y", 1.0, 300.0, 26.0, verticalDuration);
-    imgPosY.fromValue = @(CGRectGetMidY(sourceImageRect));
-    imgPosY.toValue = @(CGRectGetMidY(targetImageRect));
-    [_imageView.layer addAnimation:imgPosY forKey:@"tgBgPosY"];
-
-    // 2. Source composer capsule cross-fades out (0.15s) while contracting in lockstep with the 9-slice bubble
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    sourceCapsuleView.frame = targetBodyRect;
-    sourceCapsuleView.alpha = 0.0;
-    [CATransaction commit];
-
-    CASpringAnimation *srcW = MUTelegramCellSpringAnimation(@"bounds.size.width", 1.0, 400.0, 40.0, horizontalDuration);
-    srcW.fromValue = @(sourceCapsuleBodyRect.size.width);
-    srcW.toValue = @(targetBodyRect.size.width);
-    [sourceCapsuleView.layer addAnimation:srcW forKey:@"tgSrcCapW"];
-
-    CASpringAnimation *srcH = MUTelegramCellSpringAnimation(@"bounds.size.height", 1.0, 300.0, 26.0, verticalDuration);
-    srcH.fromValue = @(sourceCapsuleBodyRect.size.height);
-    srcH.toValue = @(targetBodyRect.size.height);
-    [sourceCapsuleView.layer addAnimation:srcH forKey:@"tgSrcCapH"];
-
-    CASpringAnimation *srcX = MUTelegramCellSpringAnimation(@"position.x", 1.0, 400.0, 40.0, horizontalDuration);
-    srcX.fromValue = @(CGRectGetMidX(sourceCapsuleBodyRect));
-    srcX.toValue = @(CGRectGetMidX(targetBodyRect));
-    [sourceCapsuleView.layer addAnimation:srcX forKey:@"tgSrcCapX"];
-
-    CASpringAnimation *srcY = MUTelegramCellSpringAnimation(@"position.y", 1.0, 300.0, 26.0, verticalDuration);
-    srcY.fromValue = @(CGRectGetMidY(sourceCapsuleBodyRect));
-    srcY.toValue = @(CGRectGetMidY(targetBodyRect));
-    [sourceCapsuleView.layer addAnimation:srcY forKey:@"tgSrcCapY"];
-
-    CABasicAnimation *srcFade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    srcFade.fromValue = @(1.0f);
-    srcFade.toValue = @(0.0f);
-    srcFade.duration = 0.15;
-    srcFade.fillMode = kCAFillModeForwards;
-    srcFade.removedOnCompletion = NO;
-    MUConfigureProMotionAnimation(srcFade);
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
-        [sourceCapsuleView removeFromSuperview];
-    }];
-    [sourceCapsuleView.layer addAnimation:srcFade forKey:@"tgSrcCapFade"];
-    [CATransaction commit];
+- (void)animateFromCapsuleSize:(CGSize)cap initialFillColor:(UIColor *)fill horizontalDuration:(CFTimeInterval)hDur verticalDuration:(CFTimeInterval)vDur {
+    CGSize tgt = self.bounds.size; if (tgt.width <= 2.0 * MUMessageTailWidth || tgt.height <= 4.0) return;
+    CGFloat dy = tgt.height - cap.height;
+    CGRect srcCap = CGRectMake(MUMessageTailWidth, dy, cap.width, cap.height);
+    CGRect dstBody = CGRectMake(MUMessageTailWidth, 0.0, MAX(8.0, tgt.width - 2.0 * MUMessageTailWidth), MAX(8.0, tgt.height - (_groupedBottom ? 0.0 : MUMessageTailDrop)));
+    UIView *capV = [[UIView alloc] initWithFrame:srcCap]; capV.userInteractionEnabled = NO;
+    MUStyleContinuousLayer(capV, fill ?: UIColor.secondarySystemFillColor, MIN(18.0, cap.height * 0.5), NO); [self addSubview:capV];
+    MUAddBasicAnim(_imageView.layer, @"tgBgAlphaIn", @"opacity", @0.0f, @1.0f, 0.10, nil, NO, nil);
+    MUAddRectMorphSprings(_imageView.layer, @"tgBg", CGRectMake(0.0, dy, cap.width + 2.0 * MUMessageTailWidth, cap.height), CGRectMake(0.0, 0.0, tgt.width, tgt.height), hDur, vDur);
+    MUDisableActions(^{ capV.frame = dstBody; capV.alpha = 0.0; });
+    MUAddRectMorphSprings(capV.layer, @"tgSrcCap", srcCap, dstBody, hDur, vDur);
+    MUAddBasicAnim(capV.layer, @"tgSrcCapFade", @"opacity", @1.0f, @0.0f, 0.15, nil, YES, ^{ [capV removeFromSuperview]; });
 }
 @end
 
-#pragma mark - TextKit Line & Word Fragment Helper (Exact rects & wordRects for Telegram InvisibleInkDustNode)
+#pragma mark - CoreText Fast Path & TextKit Word Extraction
 
-static void MUTextExtractLineAndWordRects(NSString *text,
-                                          UIFont *font,
-                                          CGFloat maxWidth,
-                                          NSArray<NSValue *> **outLineRects,
-                                          NSArray<NSValue *> **outWordRects) {
-    if (!text.length || !font || maxWidth <= 1.0) {
-        if (outLineRects) *outLineRects = @[];
-        if (outWordRects) *outWordRects = @[];
-        return;
-    }
-    static NSTextStorage *storage;
-    static NSLayoutManager *layoutManager;
-    static NSTextContainer *container;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        storage = [[NSTextStorage alloc] init];
-        layoutManager = [[NSLayoutManager alloc] init];
-        container = [[NSTextContainer alloc] initWithSize:CGSizeMake(200.0, CGFLOAT_MAX)];
-        container.lineFragmentPadding = 0.0;
-        [layoutManager addTextContainer:container];
-        [storage addLayoutManager:layoutManager];
-    });
-
-    if (!NSThread.isMainThread) {
-        CGRect fallback = [text boundingRectWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)
-                                             options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                                          attributes:@{NSFontAttributeName: font}
-                                             context:nil];
-        NSArray<NSValue *> *single = @[[NSValue valueWithCGRect:CGRectMake(0, 0, ceil(fallback.size.width), ceil(fallback.size.height))]];
-        if (outLineRects) *outLineRects = single;
-        if (outWordRects) *outWordRects = single;
-        return;
-    }
-
-    container.size = CGSizeMake(maxWidth, CGFLOAT_MAX);
-    [storage beginEditing];
-    [storage replaceCharactersInRange:NSMakeRange(0, storage.length) withString:text];
-    [storage setAttributes:@{NSFontAttributeName: font} range:NSMakeRange(0, storage.length)];
-    [storage endEditing];
-    [layoutManager ensureLayoutForTextContainer:container];
-
-    NSMutableArray<NSValue *> *lines = [NSMutableArray array];
-    NSRange allGlyphs = [layoutManager glyphRangeForTextContainer:container];
-    [layoutManager enumerateLineFragmentsForGlyphRange:allGlyphs usingBlock:^(CGRect rect, CGRect usedRect, NSTextContainer *tc, NSRange lineGlyphRange, BOOL *stop) {
-        if (usedRect.size.width > 0.5 && usedRect.size.height > 0.5) {
-            [lines addObject:[NSValue valueWithCGRect:usedRect]];
-        }
-    }];
-
-    NSMutableArray<NSValue *> *words = [NSMutableArray array];
-    if (outWordRects) {
-        [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
-                                 options:NSStringEnumerationByWords
-                              usingBlock:^(NSString *substring, NSRange wordRange, NSRange enclosingRange, BOOL *stop) {
-            NSRange gr = [layoutManager glyphRangeForCharacterRange:wordRange actualCharacterRange:NULL];
-            [layoutManager enumerateEnclosingRectsForGlyphRange:gr
-                                       withinSelectedGlyphRange:NSMakeRange(NSNotFound, 0)
-                                                inTextContainer:container
-                                                     usingBlock:^(CGRect rect, BOOL *innerStop) {
-                if (rect.size.width > 0.5 && rect.size.height > 0.5) {
-                    [words addObject:[NSValue valueWithCGRect:CGRectInset(rect, -0.5, 0.5)]];
-                }
-            }];
-        }];
-        if (words.count == 0) {
-            [words addObjectsFromArray:lines];
+static void MUMeasureTextWithCoreText(NSString *text, UIFont *font, CGFloat maxW, CGFloat *outW, CGFloat *outH, CGFloat *outLastW) {
+    if (!text.length || !font || maxW <= 1.0) { *outW = *outH = *outLastW = 0.0; return; }
+    CFAttributedStringRef attr = CFAttributedStringCreate(kCFAllocatorDefault, (__bridge CFStringRef)text, (__bridge CFDictionaryRef)@{(__bridge id)kCTFontAttributeName: font});
+    CTFramesetterRef fs = attr ? CTFramesetterCreateWithAttributedString(attr) : NULL; if (attr) CFRelease(attr);
+    if (!fs) { *outW = *outH = *outLastW = 0.0; return; }
+    CGSize fit = CTFramesetterSuggestFrameSizeWithConstraints(fs, CFRangeMake(0, 0), NULL, CGSizeMake(maxW, CGFLOAT_MAX), NULL);
+    CGFloat w = ceil(fit.width), h = MAX(ceil(fit.height), ceil(font.lineHeight)), lastW = w;
+    if (h > font.lineHeight * 1.35) {
+        if ([text hasSuffix:@"\n"]) lastW = 0.0;
+        else {
+            CGPathRef path = CGPathCreateWithRect(CGRectMake(0, 0, maxW, h + font.lineHeight * 4.0 + 64.0), NULL);
+            CTFrameRef frame = CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL); CGPathRelease(path);
+            if (frame) {
+                CFArrayRef lines = CTFrameGetLines(frame); CFIndex cnt = CFArrayGetCount(lines);
+                if (cnt > 0) { CTLineRef last = (CTLineRef)CFArrayGetValueAtIndex(lines, cnt - 1); lastW = ceil(CTLineGetTypographicBounds(last, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(last)); }
+                CFRelease(frame);
+            }
         }
     }
-
-    if (outLineRects) *outLineRects = lines;
-    if (outWordRects) *outWordRects = words;
+    CFRelease(fs);
+    *outW = MIN(ceil(maxW), w); *outH = h; *outLastW = MAX(0.0, lastW);
 }
 
-#pragma mark - Telegram-iOS InvisibleInkDustNode (Ported with Bundled TextSpeckle.png & CAEmitterBehavior)
+static void MUTextExtractLineAndWordRects(NSString *text, UIFont *font, CGFloat maxW, NSArray<NSValue *> **outLines, NSArray<NSValue *> **outWords) {
+    if (!text.length || !font || maxW <= 1.0) { if (outLines) *outLines = @[]; if (outWords) *outWords = @[]; return; }
+    static NSTextStorage *st; static NSLayoutManager *lm; static NSTextContainer *tc; static dispatch_once_t o;
+    dispatch_once(&o, ^{
+        st = [NSTextStorage new]; lm = [NSLayoutManager new];
+        tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(200.0, CGFLOAT_MAX)]; tc.lineFragmentPadding = 0.0;
+        [lm addTextContainer:tc]; [st addLayoutManager:lm];
+    });
+    if (!NSThread.isMainThread) {
+        CGRect fb = [text boundingRectWithSize:CGSizeMake(maxW, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName: font} context:nil];
+        NSArray<NSValue *> *one = @[[NSValue valueWithCGRect:CGRectMake(0, 0, ceil(fb.size.width), ceil(fb.size.height))]];
+        if (outLines) *outLines = one; if (outWords) *outWords = one; return;
+    }
+    tc.size = CGSizeMake(maxW, CGFLOAT_MAX);
+    [st beginEditing]; [st replaceCharactersInRange:NSMakeRange(0, st.length) withString:text];
+    [st setAttributes:@{NSFontAttributeName: font} range:NSMakeRange(0, st.length)]; [st endEditing];
+    [lm ensureLayoutForTextContainer:tc];
+    NSMutableArray<NSValue *> *lines = [NSMutableArray array];
+    [lm enumerateLineFragmentsForGlyphRange:[lm glyphRangeForTextContainer:tc] usingBlock:^(CGRect r, CGRect u, NSTextContainer *c, NSRange rng, BOOL *s) {
+        if (u.size.width > 0.5 && u.size.height > 0.5) [lines addObject:[NSValue valueWithCGRect:u]];
+    }];
+    if (outWords) {
+        NSMutableArray<NSValue *> *words = [NSMutableArray array];
+        [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByWords usingBlock:^(NSString *sub, NSRange wr, NSRange enc, BOOL *s) {
+            [lm enumerateEnclosingRectsForGlyphRange:[lm glyphRangeForCharacterRange:wr actualCharacterRange:NULL] withinSelectedGlyphRange:NSMakeRange(NSNotFound, 0) inTextContainer:tc usingBlock:^(CGRect r, BOOL *is) {
+                if (r.size.width > 0.5 && r.size.height > 0.5) [words addObject:[NSValue valueWithCGRect:CGRectInset(r, -0.5, 0.5)]];
+            }];
+        }];
+        if (!words.count) [words addObjectsFromArray:lines];
+        *outWords = words;
+    }
+    if (outLines) *outLines = lines;
+}
+
+#pragma mark - Telegram-iOS InvisibleInkDustNode
 
 static UIImage *MUTelegramTextSpeckleImage(void) {
-    static UIImage *speckle;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        NSString *path = [[NSBundle mainBundle] pathForResource:@"TextSpeckle" ofType:@"png"];
-        if (path.length) {
-            speckle = [UIImage imageWithContentsOfFile:path];
-        }
-        if (!speckle) {
-            speckle = [UIImage imageNamed:@"TextSpeckle.png"] ?: [UIImage imageNamed:@"TextSpeckle"];
-        }
-        if (!speckle) {
-            // Exact 4x4 diamond-softened fallback matching TextSpeckle.png if invoked outside bundle
-            UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-            fmt.scale = 2.0;
-            fmt.opaque = NO;
-            speckle = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(2.0, 2.0) format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-                [[UIColor whiteColor] setFill];
-                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0.0, 0.0, 2.0, 2.0)] fill];
-            }];
-        }
+    static UIImage *s; static dispatch_once_t o;
+    dispatch_once(&o, ^{
+        NSString *p = [NSBundle.mainBundle pathForResource:@"TextSpeckle" ofType:@"png"];
+        s = (p.length ? [UIImage imageWithContentsOfFile:p] : nil) ?: [UIImage imageNamed:@"TextSpeckle.png"] ?: [UIImage imageNamed:@"TextSpeckle"];
+        if (!s) s = MURenderImage(CGSizeMake(2, 2), 2.0, ^(UIGraphicsImageRendererContext *ctx) { [UIColor.whiteColor setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 2, 2)] fill]; });
     });
-    return speckle;
+    return s;
 }
-
-// Direct port of Telegram-iOS InvisibleInkDustNode.swift `generateMaskImage(size:position:inverse:)`
-static UIImage *MUGenerateTelegramSpotMaskImage(CGSize originalSize, CGPoint position, BOOL inverse) {
-    if (originalSize.width < 1.0 || originalSize.height < 1.0) return nil;
-    CGSize size = originalSize;
-    CGFloat scale = 1.0;
-    if (MAX(size.width, size.height) > 640.0) {
-        CGFloat factor = 640.0 / MAX(size.width, size.height);
-        size = CGSizeMake(MAX(1.0, floor(size.width * factor)), MAX(1.0, floor(size.height * factor)));
-        scale = size.width / originalSize.width;
-        position = CGPointMake(position.x * scale, position.y * scale);
+static UIImage *MUGenerateTelegramSpotMaskImage(CGSize origSz, CGPoint pos, BOOL inv) {
+    if (origSz.width < 1.0 || origSz.height < 1.0) return nil;
+    CGSize sz = origSz; CGFloat sc = 1.0;
+    if (MAX(sz.width, sz.height) > 640.0) {
+        CGFloat f = 640.0 / MAX(sz.width, sz.height);
+        sz = CGSizeMake(MAX(1.0, floor(sz.width * f)), MAX(1.0, floor(sz.height * f)));
+        sc = sz.width / origSz.width; pos = CGPointMake(pos.x * sc, pos.y * sc);
     }
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef cg = ctx.CGContext;
-        CGContextClearRect(cg, CGRectMake(0.0, 0.0, size.width, size.height));
-        CGFloat startAlpha = inverse ? 0.0 : 1.0;
-        CGFloat endAlpha = inverse ? 1.0 : 0.0;
-        CGFloat locations[4] = {0.0, 0.7, 0.95, 1.0};
-        CGFloat comps[16] = {
-            1.0, 1.0, 1.0, startAlpha,
-            1.0, 1.0, 1.0, startAlpha,
-            1.0, 1.0, 1.0, endAlpha,
-            1.0, 1.0, 1.0, endAlpha
-        };
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locations, 4);
-        CGFloat endRadius = MIN(10.0, MIN(size.width, size.height) * 0.4) * scale;
-        CGContextDrawRadialGradient(cg, grad, position, 0.0, position, MAX(2.0, endRadius), kCGGradientDrawsAfterEndLocation);
-        CGGradientRelease(grad);
-        CGColorSpaceRelease(cs);
-    }];
+    return MURenderImage(sz, 0.0, ^(UIGraphicsImageRendererContext *ctx) {
+        CGContextClearRect(ctx.CGContext, CGRectMake(0, 0, sz.width, sz.height));
+        CGFloat a0 = inv ? 0.0 : 1.0, a1 = inv ? 1.0 : 0.0, locs[4] = {0.0, 0.7, 0.95, 1.0}, comps[16] = {1,1,1,a0, 1,1,1,a0, 1,1,1,a1, 1,1,1,a1};
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB(); CGGradientRef g = CGGradientCreateWithColorComponents(cs, comps, locs, 4);
+        CGContextDrawRadialGradient(ctx.CGContext, g, pos, 0.0, pos, MAX(2.0, MIN(10.0, MIN(sz.width, sz.height) * 0.4) * sc), kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(g); CGColorSpaceRelease(cs);
+    });
 }
 
-@interface MUInvisibleInkOverlayView : UIView {
-    UIVisualEffectView *_mediaBlurView;
-    UIView *_emitterHostView;
-    CAEmitterLayer *_emitterLayer;
-    CAEmitterCell *_emitterCell;
-
-    UIView *_emitterMaskView;
-    UIImageView *_emitterSpotView;
-    UIView *_emitterMaskFillView;
-
-    UIImageView *_staticReduceMotionView;
-
-    NSArray<NSValue *> *_lineRectsInOverlay;
-    NSArray<NSValue *> *_wordRectsInOverlay;
-    NSArray<NSValue *> *_mediaRectsInOverlay;
-    UIColor *_particleColor;
-    float _currentBirthRate;
-
-    CGSize _appliedEmitterSize;
-    NSArray<NSValue *> *_appliedWordRects;
-    UIColor *_appliedResolvedColor;
-    BOOL _appliedReduceMotion;
-    BOOL _hasAppliedEmitterParams;
-
-    BOOL _revealed;
-    BOOL _isExploding;
-    NSUInteger _revealGeneration;
-}
+@interface MUInvisibleInkOverlayView : UIView
 @property(nonatomic,readonly,getter=isRevealed) BOOL revealed;
 @property(nonatomic,readonly) NSUInteger activeParticleCount;
-@property(nonatomic,copy) void (^onBeginSpotReveal)(UIImage *textMaskImage, CGPoint positionInOverlay, CGSize emitterSize, CGFloat targetScale, CFTimeInterval spotDuration);
+@property(nonatomic,copy) void (^onBeginSpotReveal)(UIImage *mask, CGPoint pos, CGSize emitSz, CGFloat scale, CFTimeInterval dur);
 @property(nonatomic,copy) void (^onDidReveal)(void);
-
-- (void)configureWithParticleColor:(UIColor *)particleColor
-                lineRectsInOverlay:(NSArray<NSValue *> *)lineRects
-                wordRectsInOverlay:(NSArray<NSValue *> *)wordRects
-               mediaRectsInOverlay:(NSArray<NSValue *> *)mediaRects;
-- (void)setConcealedState:(BOOL)concealed;
-- (void)revealFromPoint:(CGPoint)pointInOverlay animated:(BOOL)animated;
 @end
-
-@implementation MUInvisibleInkOverlayView
-
+@implementation MUInvisibleInkOverlayView {
+    UIVisualEffectView *_mediaBlurView;
+    UIView *_emitterHostView, *_emitterMaskView, *_emitterMaskFillView;
+    CAEmitterLayer *_emitterLayer;
+    CAEmitterCell *_emitterCell;
+    UIImageView *_emitterSpotView, *_staticReduceMotionView;
+    NSArray<NSValue *> *_lineRectsInOverlay, *_wordRectsInOverlay, *_mediaRectsInOverlay, *_appliedWordRects;
+    UIColor *_particleColor, *_appliedResolvedColor;
+    float _currentBirthRate; CGSize _appliedEmitterSize;
+    BOOL _appliedReduceMotion, _appliedLowPower, _hasAppliedEmitterParams, _revealed, _isExploding;
+    NSUInteger _revealGeneration;
+}
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.opaque = NO;
-        self.backgroundColor = UIColor.clearColor;
-        self.clipsToBounds = NO;
-
+        self.opaque = NO; self.backgroundColor = UIColor.clearColor; self.clipsToBounds = NO;
         _mediaBlurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
-        _mediaBlurView.userInteractionEnabled = NO;
-        _mediaBlurView.hidden = YES;
-        [self addSubview:_mediaBlurView];
+        _mediaBlurView.userInteractionEnabled = NO; _mediaBlurView.hidden = YES; [self addSubview:_mediaBlurView];
+        _emitterHostView = [UIView new]; _emitterHostView.userInteractionEnabled = NO; _emitterHostView.clipsToBounds = YES; [self addSubview:_emitterHostView];
+        _emitterMaskView = [UIView new]; _emitterMaskView.userInteractionEnabled = NO;
+        _emitterSpotView = [UIImageView new]; _emitterSpotView.contentMode = UIViewContentModeScaleToFill;
+        _emitterMaskFillView = [UIView new]; _emitterMaskFillView.backgroundColor = UIColor.whiteColor;
+        [_emitterMaskView addSubview:_emitterSpotView]; [_emitterMaskView addSubview:_emitterMaskFillView];
 
-        _emitterHostView = [UIView new];
-        _emitterHostView.userInteractionEnabled = NO;
-        _emitterHostView.clipsToBounds = YES;
-        [self addSubview:_emitterHostView];
+        _emitterCell = [CAEmitterCell emitterCell]; _emitterCell.name = @"dustCell";
+        _emitterCell.contents = (__bridge id)MUTelegramTextSpeckleImage().CGImage; _emitterCell.contentsScale = 1.8;
+        _emitterCell.emissionRange = (CGFloat)(M_PI * 2.0); _emitterCell.lifetime = 1.0f; _emitterCell.scale = 0.5f;
+        _emitterCell.velocityRange = 20.0f; _emitterCell.alphaRange = 0.8f; _emitterCell.alphaSpeed = -0.75f;
 
-        _emitterMaskView = [UIView new];
-        _emitterMaskView.userInteractionEnabled = NO;
-        _emitterSpotView = [UIImageView new];
-        _emitterSpotView.contentMode = UIViewContentModeScaleToFill;
-        _emitterMaskFillView = [UIView new];
-        _emitterMaskFillView.backgroundColor = UIColor.whiteColor;
-        [_emitterMaskView addSubview:_emitterSpotView];
-        [_emitterMaskView addSubview:_emitterMaskFillView];
-
-        // Word-segmented CAEmitterCell & CAEmitterLayer setup adapted from Telegram-iOS InvisibleInkDustNode.swift
-        UIImage *speckle = MUTelegramTextSpeckleImage();
-        _emitterCell = [CAEmitterCell emitterCell];
-        _emitterCell.name = @"dustCell";
-        _emitterCell.contents = (__bridge id)speckle.CGImage;
-        _emitterCell.contentsScale = 1.8;
-        _emitterCell.emissionRange = (CGFloat)(M_PI * 2.0);
-        _emitterCell.lifetime = 1.0f;
-        _emitterCell.scale = 0.5f;
-        _emitterCell.velocityRange = 20.0f;
-        _emitterCell.alphaRange = 0.8f;
-        _emitterCell.alphaSpeed = -0.75f;
-
-        _emitterLayer = [CAEmitterLayer layer];
-        _emitterLayer.masksToBounds = YES;
-        _emitterLayer.allowsGroupOpacity = YES;
-        _emitterLayer.lifetime = 1.0f;
-        _emitterLayer.emitterPosition = CGPointZero;
-        _emitterLayer.seed = arc4random();
-        _emitterLayer.emitterSize = CGSizeMake(1.0, 1.0);
-        _emitterLayer.emitterShape = (CAEmitterLayerEmitterShape)@"rectangles";
-        // Pre-warm emitter so steady-state particles exist immediately on frame 0
-        _emitterLayer.beginTime = CACurrentMediaTime() - 1.2;
-        _emitterLayer.emitterCells = @[_emitterCell];
+        _emitterLayer = [CAEmitterLayer layer]; _emitterLayer.masksToBounds = _emitterLayer.allowsGroupOpacity = YES;
+        _emitterLayer.lifetime = 1.0f; _emitterLayer.emitterPosition = CGPointZero; _emitterLayer.seed = arc4random();
+        _emitterLayer.emitterSize = CGSizeMake(1.0, 1.0); _emitterLayer.emitterShape = (CAEmitterLayerEmitterShape)@"rectangles";
+        _emitterLayer.beginTime = CACurrentMediaTime() - 1.2; _emitterLayer.emitterCells = @[_emitterCell];
         [_emitterHostView.layer addSublayer:_emitterLayer];
 
-        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapGesture:)];
-        [self addGestureRecognizer:tap];
-
-        __weak MUInvisibleInkOverlayView *weakSelf = self;
-        [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]] withHandler:^(__kindof MUInvisibleInkOverlayView *view, UITraitCollection *prev) {
-            [weakSelf syncEmitterParametersIfNeeded];
-        }];
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTapGesture:)]];
+        __weak MUInvisibleInkOverlayView *ws = self;
+        [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withHandler:^(__kindof MUInvisibleInkOverlayView *v, UITraitCollection *p) { [ws syncEmitterParametersIfNeeded]; }];
+        NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+        for (NSNotificationName n in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification, NSProcessInfoPowerStateDidChangeNotification])
+            [nc addObserver:self selector:@selector(onPowerOrAppStateChanged:) name:n object:nil];
     }
     return self;
 }
-
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)onPowerOrAppStateChanged:(NSNotification *)n { [self syncEmitterParametersIfNeeded]; [self updateEmitterPlaybackState]; }
 - (BOOL)isRevealed { return _revealed; }
 - (NSUInteger)activeParticleCount { return (NSUInteger)lrintf(_currentBirthRate); }
-
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+- (BOOL)pointInside:(CGPoint)pt withEvent:(UIEvent *)ev {
     if (_revealed || !self.userInteractionEnabled || self.hidden) return NO;
-    for (NSValue *v in _lineRectsInOverlay) {
-        if (CGRectContainsPoint(CGRectInset(v.CGRectValue, -12.0, -8.0), point)) return YES;
-    }
-    for (NSValue *v in _mediaRectsInOverlay) {
-        if (CGRectContainsPoint(v.CGRectValue, point)) return YES;
-    }
-    return CGRectContainsPoint(CGRectInset(self.bounds, 12.0, 10.0), point);
+    for (NSValue *v in _lineRectsInOverlay) if (CGRectContainsPoint(CGRectInset(v.CGRectValue, -12.0, -8.0), pt)) return YES;
+    for (NSValue *v in _mediaRectsInOverlay) if (CGRectContainsPoint(v.CGRectValue, pt)) return YES;
+    return CGRectContainsPoint(CGRectInset(self.bounds, 12.0, 10.0), pt);
 }
-
-- (void)configureWithParticleColor:(UIColor *)particleColor
-                lineRectsInOverlay:(NSArray<NSValue *> *)lineRects
-                wordRectsInOverlay:(NSArray<NSValue *> *)wordRects
-               mediaRectsInOverlay:(NSArray<NSValue *> *)mediaRects {
-    _particleColor = particleColor ?: UIColor.whiteColor;
-    _lineRectsInOverlay = [lineRects copy] ?: @[];
-    _mediaRectsInOverlay = [mediaRects copy] ?: @[];
-
-    NSMutableArray<NSValue *> *combinedWordRects = [NSMutableArray arrayWithArray:wordRects ?: @[]];
-    for (NSValue *mv in _mediaRectsInOverlay) {
-        [combinedWordRects addObject:mv];
+- (void)configureWithParticleColor:(UIColor *)color lineRectsInOverlay:(NSArray<NSValue *> *)lines wordRectsInOverlay:(NSArray<NSValue *> *)words mediaRectsInOverlay:(NSArray<NSValue *> *)media {
+    _particleColor = color ?: UIColor.whiteColor; _lineRectsInOverlay = [lines copy] ?: @[]; _mediaRectsInOverlay = [media copy] ?: @[];
+    NSMutableArray<NSValue *> *comb = [NSMutableArray arrayWithArray:words ?: @[]]; [comb addObjectsFromArray:_mediaRectsInOverlay];
+    if (!comb.count && _lineRectsInOverlay.count) [comb addObjectsFromArray:_lineRectsInOverlay];
+    _wordRectsInOverlay = comb;
+    if (MUSetFrameVisible(_mediaBlurView, self.bounds, _mediaRectsInOverlay.count > 0)) {
+        UIBezierPath *mp = [UIBezierPath bezierPath];
+        for (NSValue *v in _mediaRectsInOverlay) [mp appendPath:[UIBezierPath bezierPathWithRoundedRect:v.CGRectValue cornerRadius:15.0]];
+        CAShapeLayer *m = [CAShapeLayer layer]; m.path = mp.CGPath; _mediaBlurView.layer.mask = m; _mediaBlurView.alpha = _revealed ? 0.0 : 1.0;
     }
-    if (combinedWordRects.count == 0 && _lineRectsInOverlay.count > 0) {
-        [combinedWordRects addObjectsFromArray:_lineRectsInOverlay];
-    }
-    _wordRectsInOverlay = combinedWordRects;
-
-    _mediaBlurView.hidden = (_mediaRectsInOverlay.count == 0);
-    if (!_mediaBlurView.hidden) {
-        _mediaBlurView.frame = self.bounds;
-        UIBezierPath *mediaPath = [UIBezierPath bezierPath];
-        for (NSValue *val in _mediaRectsInOverlay) {
-            [mediaPath appendPath:[UIBezierPath bezierPathWithRoundedRect:val.CGRectValue cornerRadius:15.0]];
-        }
-        CAShapeLayer *blurMask = [CAShapeLayer layer];
-        blurMask.path = mediaPath.CGPath;
-        _mediaBlurView.layer.mask = blurMask;
-        _mediaBlurView.alpha = _revealed ? 0.0 : 1.0;
-    }
-
-    [self syncEmitterParametersIfNeeded];
-    [self updateEmitterPlaybackState];
+    [self syncEmitterParametersIfNeeded]; [self updateEmitterPlaybackState];
 }
-
-// Keeps CAEmitterLayer compositing at 80-120Hz on ProMotion displays (0% main-thread CPU; Render Server only)
-// while visible & concealed, and releases VRR immediately when revealed or detached from window.
 - (void)updateEmitterPlaybackState {
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-    BOOL shouldEmit = (!reduceMotion && self.window != nil && !self.hidden && (!_revealed || _isExploding) && _currentBirthRate > 0.0f);
-    float targetLayerRate = shouldEmit ? 1.0f : 0.0f;
-    if (fabsf(_emitterLayer.birthRate - targetLayerRate) > 0.01f) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _emitterLayer.birthRate = targetLayerRate;
-        [CATransaction commit];
-    }
-
-    static NSString * const kProMotionEmitterKey = @"tgProMotionEmitterPacing";
-    if (shouldEmit) {
-        if (![_emitterLayer animationForKey:kProMotionEmitterKey]) {
-            CABasicAnimation *pacing = [CABasicAnimation animationWithKeyPath:@"opacity"];
-            pacing.fromValue = @(1.0f);
-            pacing.toValue = @(1.0f);
-            pacing.duration = 1.5;
-            pacing.repeatCount = HUGE_VALF;
-            pacing.removedOnCompletion = NO;
-            MUConfigureProMotionAnimation(pacing);
-            [_emitterLayer addAnimation:pacing forKey:kProMotionEmitterKey];
-        }
-    } else {
-        if ([_emitterLayer animationForKey:kProMotionEmitterKey]) {
-            [_emitterLayer removeAnimationForKey:kProMotionEmitterKey];
-        }
-    }
+    BOOL bg = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+    BOOL emit = (!bg && !UIAccessibilityIsReduceMotionEnabled() && self.window != nil && !self.hidden && (!_revealed || _isExploding) && _currentBirthRate > 0.0f);
+    float r = emit ? 1.0f : 0.0f;
+    if (fabsf(_emitterLayer.birthRate - r) > 0.01f || fabsf(_emitterLayer.lifetime - r) > 0.01f)
+        MUDisableActions(^{ self->_emitterLayer.lifetime = r; self->_emitterLayer.birthRate = r; });
+    static NSString * const kKey = @"tgProMotionEmitterPacing";
+    if (emit && ![_emitterLayer animationForKey:kKey]) {
+        CABasicAnimation *p = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        p.fromValue = @1.0f; p.toValue = @1.0f; p.duration = 1.5; p.repeatCount = HUGE_VALF; p.removedOnCompletion = NO;
+        if (NSProcessInfo.processInfo.isLowPowerModeEnabled) p.preferredFrameRateRange = CAFrameRateRangeMake(15.f, 30.f, 30.f);
+        else MUConfigureProMotion(p);
+        [_emitterLayer addAnimation:p forKey:kKey];
+    } else if (!emit && [_emitterLayer animationForKey:kKey]) [_emitterLayer removeAnimationForKey:kKey];
 }
-
-// Guarded by dirty-check so layoutSubviews / scrolling / flight extraction NEVER resets live CAEmitterLayer particles!
 - (void)syncEmitterParametersIfNeeded {
-    CGSize size = self.bounds.size;
-    if (size.width < 2.0 || size.height < 2.0) return;
-
-    UIColor *resolved = [(_particleColor ?: UIColor.whiteColor) resolvedColorWithTraitCollection:self.traitCollection];
-    BOOL reduceMotion = UIAccessibilityIsReduceMotionEnabled();
-
-    if (_hasAppliedEmitterParams &&
-        CGSizeEqualToSize(size, _appliedEmitterSize) &&
-        _appliedReduceMotion == reduceMotion &&
-        [_appliedResolvedColor isEqual:resolved] &&
-        [_appliedWordRects isEqualToArray:_wordRectsInOverlay]) {
-        return;
-    }
-
-    _hasAppliedEmitterParams = YES;
-    _appliedEmitterSize = size;
-    _appliedReduceMotion = reduceMotion;
-    _appliedResolvedColor = resolved;
-    _appliedWordRects = [_wordRectsInOverlay copy];
-
-    CGColorRef cgColor = resolved.CGColor;
-    float square = 0.0f;
-    for (NSValue *val in _wordRectsInOverlay) {
-        CGRect r = val.CGRectValue;
-        square += (float)(MAX(0.0, r.size.width) * MAX(0.0, r.size.height));
-    }
-    // Exact Telegram-iOS InvisibleInkDustNode.swift birthRate formula (`min(100000, square * 0.35)` with floor 120 for tiny words)
-    float rate = _wordRectsInOverlay.count > 0 ? fminf(100000.0f, fmaxf(120.0f, square * 0.35f)) : 0.0f;
+    CGSize sz = self.bounds.size; if (sz.width < 2.0 || sz.height < 2.0) return;
+    UIColor *res = [(_particleColor ?: UIColor.whiteColor) resolvedColorWithTraitCollection:self.traitCollection];
+    BOOL rm = UIAccessibilityIsReduceMotionEnabled(), lpm = NSProcessInfo.processInfo.isLowPowerModeEnabled;
+    if (_hasAppliedEmitterParams && CGSizeEqualToSize(sz, _appliedEmitterSize) && _appliedReduceMotion == rm && _appliedLowPower == lpm &&
+        [_appliedResolvedColor isEqual:res] && [_appliedWordRects isEqualToArray:_wordRectsInOverlay]) return;
+    _hasAppliedEmitterParams = YES; _appliedEmitterSize = sz; _appliedReduceMotion = rm; _appliedLowPower = lpm; _appliedResolvedColor = res; _appliedWordRects = [_wordRectsInOverlay copy];
+    float area = 0.0f; for (NSValue *v in _wordRectsInOverlay) { CGRect r = v.CGRectValue; area += (float)(MAX(0.0, r.size.width) * MAX(0.0, r.size.height)); }
+    float rate = _wordRectsInOverlay.count > 0 ? (lpm ? fminf(600.0f, fmaxf(120.0f, area * 0.12f)) : fminf(100000.0f, fmaxf(120.0f, area * 0.35f))) : 0.0f;
     _currentBirthRate = rate;
-
-    if (reduceMotion) {
-        _emitterHostView.hidden = YES;
-        [self updateEmitterPlaybackState];
-        if (!_staticReduceMotionView) {
-            _staticReduceMotionView = [UIImageView new];
-            _staticReduceMotionView.userInteractionEnabled = NO;
-            [self addSubview:_staticReduceMotionView];
-        }
-        _staticReduceMotionView.hidden = _revealed;
-        _staticReduceMotionView.frame = self.bounds;
-        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-        fmt.opaque = NO;
-        _staticReduceMotionView.image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [resolved setFill];
-            uint32_t seed = 0x51F39A17u;
+    if (rm) {
+        _emitterHostView.hidden = YES; [self updateEmitterPlaybackState];
+        if (!_staticReduceMotionView) { _staticReduceMotionView = [UIImageView new]; _staticReduceMotionView.userInteractionEnabled = NO; [self addSubview:_staticReduceMotionView]; }
+        MUSetFrameVisible(_staticReduceMotionView, self.bounds, !_revealed);
+        _staticReduceMotionView.image = MURenderImage(sz, 0.0, ^(UIGraphicsImageRendererContext *ctx) {
+            [res setFill]; uint32_t seed = 0x51F39A17u;
             for (NSValue *val in self->_wordRectsInOverlay) {
-                CGRect r = val.CGRectValue;
-                NSInteger dots = (NSInteger)(r.size.width * r.size.height * 0.25);
+                CGRect r = val.CGRectValue; NSInteger dots = (NSInteger)(r.size.width * r.size.height * 0.25);
                 for (NSInteger i = 0; i < dots; i++) {
-                    seed = seed * 1664525u + 1013904223u;
-                    CGFloat x = r.origin.x + ((seed & 0xFFFFu) / 65535.0) * r.size.width;
-                    seed = seed * 1664525u + 1013904223u;
-                    CGFloat y = r.origin.y + ((seed & 0xFFFFu) / 65535.0) * r.size.height;
+                    seed = seed * 1664525u + 1013904223u; CGFloat x = r.origin.x + ((seed & 0xFFFFu) / 65535.0) * r.size.width;
+                    seed = seed * 1664525u + 1013904223u; CGFloat y = r.origin.y + ((seed & 0xFFFFu) / 65535.0) * r.size.height;
                     CGContextFillEllipseInRect(ctx.CGContext, CGRectMake(x, y, 1.1, 1.1));
                 }
             }
-        }];
+        });
         return;
     }
-
     if (_staticReduceMotionView) _staticReduceMotionView.hidden = YES;
-    _emitterHostView.hidden = NO;
-
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _emitterHostView.frame = self.bounds;
-    _emitterMaskView.frame = self.bounds;
-    _emitterMaskFillView.frame = self.bounds;
-    _emitterLayer.frame = self.bounds;
-
-    _emitterCell.color = cgColor;
-    _emitterCell.birthRate = rate;
-    @try {
-        [_emitterLayer setValue:_wordRectsInOverlay forKey:@"emitterRects"];
-        [_emitterLayer setValue:(__bridge id)cgColor forKeyPath:@"emitterCells.dustCell.color"];
-        [_emitterLayer setValue:@(rate) forKeyPath:@"emitterCells.dustCell.birthRate"];
-    } @catch (__unused NSException *e) {}
-    [CATransaction commit];
-
+    _emitterHostView.hidden = NO; CGColorRef cg = res.CGColor;
+    MUDisableActions(^{
+        CGRect b = self.bounds;
+        self->_emitterHostView.frame = self->_emitterMaskView.frame = self->_emitterMaskFillView.frame = self->_emitterLayer.frame = b;
+        self->_emitterCell.color = cg; self->_emitterCell.birthRate = rate;
+        @try {
+            [self->_emitterLayer setValue:self->_wordRectsInOverlay forKey:@"emitterRects"];
+            [self->_emitterLayer setValue:(__bridge id)cg forKeyPath:@"emitterCells.dustCell.color"];
+            [self->_emitterLayer setValue:@(rate) forKeyPath:@"emitterCells.dustCell.birthRate"];
+        } @catch (__unused NSException *e) {}
+    });
     [self updateEmitterPlaybackState];
 }
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    [self syncEmitterParametersIfNeeded];
-}
-
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    [self syncEmitterParametersIfNeeded];
-    [self updateEmitterPlaybackState];
-}
-
+- (void)layoutSubviews { [super layoutSubviews]; [self syncEmitterParametersIfNeeded]; }
+- (void)didMoveToWindow { [super didMoveToWindow]; [self syncEmitterParametersIfNeeded]; [self updateEmitterPlaybackState]; }
 - (void)setConcealedState:(BOOL)concealed {
-    _revealGeneration++;
-    _isExploding = NO;
-    _revealed = !concealed;
-    [_emitterSpotView.layer removeAllAnimations];
-    [_emitterMaskFillView.layer removeAllAnimations];
-    _emitterHostView.maskView = nil;
-    if (concealed) {
-        self.hidden = NO;
-        self.alpha = 1.0;
-        self.userInteractionEnabled = YES;
-        if (!_mediaBlurView.hidden) _mediaBlurView.alpha = 1.0;
-    } else {
-        self.hidden = YES;
-        self.alpha = 0.0;
-        self.userInteractionEnabled = NO;
-    }
-    [self syncEmitterParametersIfNeeded];
-    [self updateEmitterPlaybackState];
+    _revealGeneration++; _isExploding = NO; _revealed = !concealed;
+    [_emitterSpotView.layer removeAllAnimations]; [_emitterMaskFillView.layer removeAllAnimations];
+    _emitterHostView.maskView = nil; self.hidden = !concealed; self.alpha = concealed ? 1.0 : 0.0; self.userInteractionEnabled = concealed;
+    if (concealed && !_mediaBlurView.hidden) _mediaBlurView.alpha = 1.0;
+    [self syncEmitterParametersIfNeeded]; [self updateEmitterPlaybackState];
 }
-
-- (void)handleTapGesture:(UITapGestureRecognizer *)tap {
+- (void)handleTapGesture:(UITapGestureRecognizer *)tap { if (!_revealed) [self revealFromPoint:[tap locationInView:self] animated:!UIAccessibilityIsReduceMotionEnabled()]; }
+- (void)revealFromPoint:(CGPoint)pos animated:(BOOL)animated {
     if (_revealed) return;
-    CGPoint pt = [tap locationInView:self];
-    [self revealFromPoint:pt animated:!UIAccessibilityIsReduceMotionEnabled()];
-}
-
-// Exact 120Hz port of Telegram-iOS InvisibleInkDustNode.swift `revealAtLocation(_:)` (with async background mask generation)
-- (void)revealFromPoint:(CGPoint)position animated:(BOOL)animated {
-    if (_revealed) return;
-    _revealed = YES;
-    self.userInteractionEnabled = NO;
-    NSUInteger gen = ++_revealGeneration;
-
-    CGSize maskSize = self.bounds.size;
-    CGPoint clamped = CGPointMake(MIN(MAX(0.0, position.x), maskSize.width),
-                                  MIN(MAX(0.0, position.y), maskSize.height));
-
-    if (self.window) {
-        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
-        [haptic impactOccurredWithIntensity:0.85];
+    _revealed = YES; self.userInteractionEnabled = NO; NSUInteger gen = ++_revealGeneration;
+    CGSize sz = self.bounds.size; CGPoint pt = CGPointMake(MIN(MAX(0.0, pos.x), sz.width), MIN(MAX(0.0, pos.y), sz.height));
+    if (self.window) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft] impactOccurredWithIntensity:0.85];
+    if (self.onDidReveal) self.onDidReveal();
+    if (!animated || UIAccessibilityIsReduceMotionEnabled() || sz.width < 4.0 || sz.height < 4.0) {
+        _isExploding = NO; self.alpha = 0.0; self.hidden = YES;
+        if (self.onBeginSpotReveal) self.onBeginSpotReveal(nil, pt, sz, 1.0, 0.0);
+        [self updateEmitterPlaybackState]; return;
     }
-
-    if (self.onDidReveal) {
-        self.onDidReveal();
-    }
-
-    if (!animated || UIAccessibilityIsReduceMotionEnabled() || maskSize.width < 4.0 || maskSize.height < 4.0) {
-        _isExploding = NO;
-        self.alpha = 0.0;
-        self.hidden = YES;
-        if (self.onBeginSpotReveal) {
-            self.onBeginSpotReveal(nil, clamped, maskSize, 1.0, 0.0);
-        }
-        [self updateEmitterPlaybackState];
-        return;
-    }
-
-    _isExploding = YES;
-    [self updateEmitterPlaybackState];
-
-    CGFloat xFactor = (clamped.x / maskSize.width - 0.5) * 2.0;
-    CGFloat yFactor = (clamped.y / maskSize.height - 0.5) * 2.0;
-    CGFloat maxFactor = MAX(fabs(xFactor), fabs(yFactor));
-    CGFloat scaleAddition = maxFactor * 4.0;
-    CFTimeInterval durationAddition = -maxFactor * 0.2;
-    if (maskSize.height > 0.0 && (maskSize.width / maskSize.height) < 0.7) {
-        scaleAddition *= 5.0;
-        durationAddition *= 2.0;
-    }
-    CGFloat targetScale = 10.5 + scaleAddition;
-    CFTimeInterval spotDuration = MAX(0.28, 0.55 + durationAddition);
-
-    // Generate radial gradient masks off the main thread during the 0.10s vortex window (InvisibleInkDustNode.swift line 194)
-    __block UIImage *preparedTextMask = nil;
-    __block UIImage *preparedEmitterMask = nil;
+    _isExploding = YES; [self updateEmitterPlaybackState];
+    CGFloat mf = MAX(fabs((pt.x / sz.width - 0.5) * 2.0), fabs((pt.y / sz.height - 0.5) * 2.0)), sAdd = mf * 4.0; CFTimeInterval dAdd = -mf * 0.2;
+    if (sz.height > 0.0 && (sz.width / sz.height) < 0.7) { sAdd *= 5.0; dAdd *= 2.0; }
+    CGFloat targetScale = 10.5 + sAdd; CFTimeInterval spotDur = MAX(0.28, 0.55 + dAdd);
+    __block UIImage *prepT = nil, *prepE = nil;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
-        UIImage *tMask = MUGenerateTelegramSpotMaskImage(maskSize, clamped, NO);
-        UIImage *eMask = MUGenerateTelegramSpotMaskImage(maskSize, clamped, YES);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            preparedTextMask = tMask;
-            preparedEmitterMask = eMask;
-        });
+        UIImage *t = MUGenerateTelegramSpotMaskImage(sz, pt, NO), *e = MUGenerateTelegramSpotMaskImage(sz, pt, YES);
+        dispatch_async(dispatch_get_main_queue(), ^{ prepT = t; prepE = e; });
     });
-
-    // 0.10s fingerAttractor vortex phase, followed by 120Hz dual inverse radial spot expansion (InvisibleInkDustNode.swift line 204)
-    __weak MUInvisibleInkOverlayView *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        MUInvisibleInkOverlayView *strong = weakSelf;
-        if (!strong || strong->_revealGeneration != gen) return;
-
-        UIImage *textMaskImage = preparedTextMask ?: MUGenerateTelegramSpotMaskImage(maskSize, clamped, NO);
-        UIImage *emitterMaskImage = preparedEmitterMask ?: MUGenerateTelegramSpotMaskImage(maskSize, clamped, YES);
-        strong->_emitterSpotView.image = emitterMaskImage;
-
-        if (strong.onBeginSpotReveal) {
-            strong.onBeginSpotReveal(textMaskImage, clamped, maskSize, targetScale, spotDuration);
-        }
-
-        if (!strong->_mediaBlurView.hidden) {
-            [UIView animateWithDuration:0.32 animations:^{
-                strong->_mediaBlurView.alpha = 0.0;
-            }];
-        }
-
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        strong->_emitterMaskView.frame = CGRectMake(0.0, 0.0, maskSize.width, maskSize.height);
-        strong->_emitterMaskFillView.frame = CGRectMake(0.0, 0.0, maskSize.width, maskSize.height);
-        strong->_emitterMaskFillView.alpha = 0.0;
-        strong->_emitterSpotView.layer.anchorPoint = CGPointMake(clamped.x / maskSize.width, clamped.y / maskSize.height);
-        strong->_emitterSpotView.bounds = CGRectMake(0.0, 0.0, maskSize.width * 3.0, maskSize.height * 3.0);
-        strong->_emitterSpotView.layer.position = clamped;
-        strong->_emitterHostView.maskView = strong->_emitterMaskView;
-        [CATransaction commit];
-
-        CABasicAnimation *spotScale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        spotScale.fromValue = @(0.3333);
-        spotScale.toValue = @(targetScale);
-        spotScale.duration = spotDuration;
-        spotScale.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        spotScale.removedOnCompletion = NO;
-        spotScale.fillMode = kCAFillModeForwards;
-        MUConfigureProMotionAnimation(spotScale);
-        [strong->_emitterSpotView.layer addAnimation:spotScale forKey:@"tgEmitterSpotScale"];
-
-        CABasicAnimation *fillFade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fillFade.fromValue = @(1.0f);
-        fillFade.toValue = @(0.0f);
-        fillFade.duration = 0.15;
-        MUConfigureProMotionAnimation(fillFade);
-        [strong->_emitterMaskFillView.layer addAnimation:fillFade forKey:@"tgEmitterFillFade"];
-
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(spotDuration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            MUInvisibleInkOverlayView *s2 = weakSelf;
-            if (!s2 || s2->_revealGeneration != gen) return;
-            s2.alpha = 0.0;
-            s2.hidden = YES;
-            s2->_emitterHostView.maskView = nil;
-            [s2 updateEmitterPlaybackState];
-        });
+    __weak MUInvisibleInkOverlayView *ws = self;
+    MUAfter(0.10, ^{
+        MUInvisibleInkOverlayView *s = ws; if (!s || s->_revealGeneration != gen) return;
+        UIImage *tM = prepT ?: MUGenerateTelegramSpotMaskImage(sz, pt, NO), *eM = prepE ?: MUGenerateTelegramSpotMaskImage(sz, pt, YES);
+        if (s.onBeginSpotReveal) s.onBeginSpotReveal(tM, pt, sz, targetScale, spotDur);
+        if (!s->_mediaBlurView.hidden) [UIView animateWithDuration:0.32 animations:^{ s->_mediaBlurView.alpha = 0.0; }];
+        MUStartRadialSpotMask(s->_emitterHostView, s->_emitterMaskView, s->_emitterSpotView, eM, sz, pt, pt, targetScale, spotDur, @"tgEmitterSpotScale", s->_emitterMaskFillView, @"tgEmitterFillFade", 1.0f, 0.0f);
+        MUAfter(spotDur, ^{ MUInvisibleInkOverlayView *s2 = ws; if (s2 && s2->_revealGeneration == gen) { s2.alpha = 0.0; s2.hidden = YES; s2->_emitterHostView.maskView = nil; [s2 updateEmitterPlaybackState]; } });
     });
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.80 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        MUInvisibleInkOverlayView *strong = weakSelf;
-        if (!strong || strong->_revealGeneration != gen) return;
-        strong->_isExploding = NO;
-        [strong->_emitterSpotView.layer removeAllAnimations];
-        [strong->_emitterMaskFillView.layer removeAllAnimations];
-        [strong updateEmitterPlaybackState];
+    MUAfter(0.80, ^{
+        MUInvisibleInkOverlayView *s = ws; if (!s || s->_revealGeneration != gen) return;
+        s->_isExploding = NO; [s->_emitterSpotView.layer removeAllAnimations]; [s->_emitterMaskFillView.layer removeAllAnimations]; [s updateEmitterPlaybackState];
     });
 }
-
 @end
 
 #pragma mark - Rich Link Preview Card (Backed by LinkPresentation Cache)
 
-@interface MURichLinkCardView : UIControl {
-    NSURL *_url;
-    UIImageView *_iconView;
-    UILabel *_titleLabel;
-    UILabel *_domainLabel;
-    UIImageView *_chevronView;
-}
-@property(nonatomic,strong,readonly) NSURL *url;
-- (void)configureWithURL:(NSURL *)url;
+@interface NSObject (MULPMetadata)
+- (void)setTimeout:(NSTimeInterval)timeout;
+- (void)startFetchingMetadataForURL:(NSURL *)url completionHandler:(void (^)(id metadata, NSError *error))handler;
 @end
 
-@implementation MURichLinkCardView
-
-static NSCache<NSString *, NSDictionary *> *MULinkMetadataCache(void) {
-    static NSCache *cache;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        cache = [NSCache new];
-        cache.countLimit = 96;
-    });
-    return cache;
-}
-
-static NSMutableSet<NSString *> *MUInFlightLinkURLs(void) {
-    static NSMutableSet *set;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ set = [NSMutableSet set]; });
-    return set;
-}
-
 static BOOL MUShouldFetchExternalLinkPreview(NSURL *url) {
-    NSString *scheme = url.scheme.lowercaseString;
-    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return NO;
-    NSString *host = url.host.lowercaseString ?: @"";
-    if ([host hasPrefix:@"["] && [host hasSuffix:@"]"] && host.length > 2) {
-        host = [host substringWithRange:NSMakeRange(1, host.length - 2)];
-    }
-    if (!host.length) return NO;
-    if ([host isEqualToString:@"localhost"] || [host isEqualToString:@"example.com"] ||
-        [host isEqualToString:@"example.org"] || [host isEqualToString:@"example.net"] ||
-        [host hasSuffix:@".example"] || [host hasSuffix:@".example.org"] || [host hasSuffix:@".example.com"] ||
-        [host hasSuffix:@".example.net"] || [host hasSuffix:@".invalid"] || [host hasSuffix:@".local"] ||
-        [host hasSuffix:@".internal"] || [host hasSuffix:@".localhost"]) {
-        return NO;
-    }
+    NSString *sc = url.scheme.lowercaseString;
+    if (![sc isEqualToString:@"http"] && ![sc isEqualToString:@"https"]) return NO;
+    NSString *host = MUTrimmedHost(url.host.lowercaseString ?: @"", YES); if (!host.length) return NO;
+    static NSArray<NSString *> *blocked; static dispatch_once_t o;
+    dispatch_once(&o, ^{ blocked = @[@"localhost", @"example.com", @"example.org", @"example.net", @"example", @"invalid", @"local", @"internal"]; });
+    for (NSString *b in blocked) if ([host isEqualToString:b] || ([host hasSuffix:b] && host.length > b.length && [host characterAtIndex:host.length - b.length - 1] == '.')) return NO;
     struct in_addr v4;
     if (inet_pton(AF_INET, host.UTF8String, &v4) == 1) {
-        uint32_t addr = ntohl(v4.s_addr);
-        uint8_t a = (addr >> 24) & 0xFF;
-        uint8_t b = (addr >> 16) & 0xFF;
-        if (a == 0 || a == 10 || a == 127 ||
-            (a == 169 && b == 254) ||
-            (a == 172 && b >= 16 && b <= 31) ||
-            (a == 192 && b == 168) ||
-            (a == 100 && b >= 64 && b <= 127) ||
-            a >= 224) {
-            return NO;
-        }
+        uint32_t ip = ntohl(v4.s_addr); uint8_t a = ip >> 24, b = (ip >> 16) & 0xFF;
+        if (a == 0 || a == 10 || a == 127 || (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 100 && b >= 64 && b <= 127) || a >= 224) return NO;
     }
     struct in6_addr v6;
-    if (inet_pton(AF_INET6, host.UTF8String, &v6) == 1) {
-        if (IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LOOPBACK(&v6) ||
-            IN6_IS_ADDR_LINKLOCAL(&v6) || IN6_IS_ADDR_SITELOCAL(&v6) ||
-            IN6_IS_ADDR_MULTICAST(&v6) || (v6.s6_addr[0] & 0xFE) == 0xFC) {
-            return NO;
-        }
-    }
+    if (inet_pton(AF_INET6, host.UTF8String, &v6) == 1 && (IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LOOPBACK(&v6) || IN6_IS_ADDR_LINKLOCAL(&v6) || IN6_IS_ADDR_SITELOCAL(&v6) || IN6_IS_ADDR_MULTICAST(&v6) || (v6.s6_addr[0] & 0xFE) == 0xFC)) return NO;
     return YES;
 }
 
-static Class MULPMetadataProviderClass(void) {
-    static Class cls;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dlopen("/System/Library/Frameworks/LinkPresentation.framework/LinkPresentation", RTLD_LAZY);
-        cls = NSClassFromString(@"LPMetadataProvider");
-    });
-    return cls;
+@interface MURichLinkCardView : UIControl
+@property(nonatomic,strong,readonly) NSURL *url;
+@end
+@implementation MURichLinkCardView {
+    NSURL *_url; UIImageView *_iconView, *_chevronView; UILabel *_titleLabel, *_domainLabel;
 }
-
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-        self.layer.cornerRadius = 16.0;
-        self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = 0.5;
-        self.layer.borderColor = UIColor.separatorColor.CGColor;
-        self.clipsToBounds = YES;
-
-        _iconView = [UIImageView new];
-        _iconView.contentMode = UIViewContentModeScaleAspectFill;
-        _iconView.backgroundColor = UIColor.tertiarySystemFillColor;
-        _iconView.layer.cornerRadius = 10.0;
-        _iconView.layer.cornerCurve = kCACornerCurveContinuous;
-        _iconView.clipsToBounds = YES;
-        [self addSubview:_iconView];
-
-        _titleLabel = [UILabel new];
-        _titleLabel.numberOfLines = 1;
-        _titleLabel.textColor = UIColor.labelColor;
-        [self addSubview:_titleLabel];
-
-        _domainLabel = [UILabel new];
-        _domainLabel.numberOfLines = 1;
-        _domainLabel.textColor = UIColor.secondaryLabelColor;
-        [self addSubview:_domainLabel];
-
-        _chevronView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]];
-        _chevronView.tintColor = UIColor.tertiaryLabelColor;
+        MUStyleContinuousLayer(self, UIColor.secondarySystemGroupedBackgroundColor, 16.0, YES);
+        self.layer.borderWidth = 0.5; self.layer.borderColor = UIColor.separatorColor.CGColor;
+        _iconView = [UIImageView new]; _iconView.contentMode = UIViewContentModeScaleAspectFill;
+        MUStyleContinuousLayer(_iconView, UIColor.tertiarySystemFillColor, 10.0, YES);
+        _titleLabel = MUMakeLabel(1, NSTextAlignmentNatural, UIColor.labelColor, NO);
+        _domainLabel = MUMakeLabel(1, NSTextAlignmentNatural, UIColor.secondaryLabelColor, NO);
+        _chevronView = MUSymbolImageView(@"chevron.right", 12, UIImageSymbolWeightSemibold, UIColor.tertiaryLabelColor, 1.0);
         _chevronView.contentMode = UIViewContentModeScaleAspectFit;
-        [self addSubview:_chevronView];
-
-        [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]] withHandler:^(__kindof MURichLinkCardView *card, UITraitCollection *prev) {
-            card.layer.borderColor = [UIColor.separatorColor resolvedColorWithTraitCollection:card.traitCollection].CGColor;
+        for (UIView *v in @[_iconView, _titleLabel, _domainLabel, _chevronView]) [self addSubview:v];
+        [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withHandler:^(__kindof MURichLinkCardView *c, UITraitCollection *p) {
+            c.layer.borderColor = [UIColor.separatorColor resolvedColorWithTraitCollection:c.traitCollection].CGColor;
         }];
     }
     return self;
 }
-
 - (void)configureWithURL:(NSURL *)url {
-    _url = url;
-    if (!url) return;
-    NSString *key = url.absoluteString ?: @"";
-    NSString *host = url.host ?: key;
-    NSString *fallbackTitle = host;
-    if (url.path.length > 1) {
-        NSString *last = url.lastPathComponent;
-        if (last.length > 0 && ![last isEqualToString:@"/"]) {
-            fallbackTitle = [last stringByRemovingPercentEncoding] ?: last;
-        }
-    }
-
-    NSDictionary *cached = [MULinkMetadataCache() objectForKey:key];
-    NSString *resolvedTitle = [cached[@"title"] length] ? cached[@"title"] : fallbackTitle;
-    UIImage *resolvedIcon = cached[@"icon"];
-
-    _titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline compatibleWithTraitCollection:self.traitCollection];
-    _titleLabel.font = [UIFont systemFontOfSize:_titleLabel.font.pointSize weight:UIFontWeightSemibold];
+    _url = url; if (!url) return;
+    static NSCache<NSString *, NSDictionary *> *sCache; static NSMutableSet<NSString *> *sInFlight; static dispatch_once_t co;
+    dispatch_once(&co, ^{ sCache = [NSCache new]; sCache.countLimit = 96; sInFlight = [NSMutableSet set]; });
+    NSString *key = url.absoluteString ?: @"", *host = url.host ?: key, *fb = host;
+    if (url.path.length > 1) { NSString *last = url.lastPathComponent; if (last.length && ![last isEqualToString:@"/"]) fb = [last stringByRemovingPercentEncoding] ?: last; }
+    NSDictionary *cached = [sCache objectForKey:key];
+    _titleLabel.font = [UIFont systemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline compatibleWithTraitCollection:self.traitCollection].pointSize weight:UIFontWeightSemibold];
     _domainLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1 compatibleWithTraitCollection:self.traitCollection];
-
-    _titleLabel.text = resolvedTitle;
-    _domainLabel.text = host.lowercaseString;
-
-    if (resolvedIcon) {
-        _iconView.contentMode = UIViewContentModeScaleAspectFill;
-        _iconView.image = resolvedIcon;
-    } else {
-        _iconView.contentMode = UIViewContentModeCenter;
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium];
-        _iconView.image = [UIImage systemImageNamed:@"safari.fill" withConfiguration:cfg];
-        _iconView.tintColor = UIColor.systemBlueColor;
-    }
+    _titleLabel.text = [cached[@"title"] length] ? cached[@"title"] : fb; _domainLabel.text = host.lowercaseString;
+    UIImage *icon = cached[@"icon"];
+    _iconView.contentMode = icon ? UIViewContentModeScaleAspectFill : UIViewContentModeCenter;
+    _iconView.image = icon ?: [UIImage systemImageNamed:@"safari.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightMedium]];
+    if (!icon) _iconView.tintColor = UIColor.systemBlueColor;
     [self setNeedsLayout];
 
-    if (!cached && MUShouldFetchExternalLinkPreview(url) && ![MUInFlightLinkURLs() containsObject:key]) {
-        Class providerCls = MULPMetadataProviderClass();
-        SEL startSel = NSSelectorFromString(@"startFetchingMetadataForURL:completionHandler:");
-        if (providerCls && [providerCls instancesRespondToSelector:startSel]) {
-            [MUInFlightLinkURLs() addObject:key];
-            id provider = [providerCls new];
-            SEL timeoutSel = NSSelectorFromString(@"setTimeout:");
-            if ([provider respondsToSelector:timeoutSel]) {
-                ((void (*)(id, SEL, NSTimeInterval))objc_msgSend)(provider, timeoutSel, 5.0);
-            }
-            __weak MURichLinkCardView *weakSelf = self;
-            void (^handler)(id, NSError *) = ^(id metadata, NSError *error) {
+    if (!cached && MUShouldFetchExternalLinkPreview(url) && ![sInFlight containsObject:key]) {
+        static Class sProviderCls; static dispatch_once_t po;
+        dispatch_once(&po, ^{ dlopen("/System/Library/Frameworks/LinkPresentation.framework/LinkPresentation", RTLD_LAZY); sProviderCls = NSClassFromString(@"LPMetadataProvider"); });
+        if (sProviderCls && [sProviderCls instancesRespondToSelector:@selector(startFetchingMetadataForURL:completionHandler:)]) {
+            [sInFlight addObject:key]; id provider = [sProviderCls new];
+            if ([provider respondsToSelector:@selector(setTimeout:)]) [provider setTimeout:5.0];
+            __weak MURichLinkCardView *ws = self;
+            [provider startFetchingMetadataForURL:url completionHandler:^(id meta, NSError *err) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [MUInFlightLinkURLs() removeObject:key];
-                    if (!metadata || error) return;
-                    NSString *metaTitle = [metadata valueForKey:@"title"];
+                    [sInFlight removeObject:key]; if (!meta || err) return;
                     NSMutableDictionary *entry = [NSMutableDictionary dictionary];
-                    if ([metaTitle isKindOfClass:NSString.class] && metaTitle.length) {
-                        entry[@"title"] = metaTitle;
-                    }
-                    [MULinkMetadataCache() setObject:[entry copy] forKey:key];
-                    MURichLinkCardView *card = weakSelf;
-                    if (card && [card->_url.absoluteString isEqualToString:key] && [entry[@"title"] length]) {
-                        card->_titleLabel.text = entry[@"title"];
-                    }
-                    NSItemProvider *iconProvider = [metadata valueForKey:@"iconProvider"];
-                    if ([iconProvider isKindOfClass:NSItemProvider.class] && [iconProvider canLoadObjectOfClass:UIImage.class]) {
-                        [iconProvider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *imgErr) {
+                    NSString *title = [meta valueForKey:@"title"];
+                    if ([title isKindOfClass:NSString.class] && title.length) entry[@"title"] = title;
+                    [sCache setObject:[entry copy] forKey:key];
+                    MURichLinkCardView *c = ws;
+                    if (c && [c->_url.absoluteString isEqualToString:key] && [entry[@"title"] length]) c->_titleLabel.text = entry[@"title"];
+                    NSItemProvider *ip = [meta valueForKey:@"iconProvider"];
+                    if ([ip isKindOfClass:NSItemProvider.class] && [ip canLoadObjectOfClass:UIImage.class]) {
+                        [ip loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *ie) {
                             if (![obj isKindOfClass:UIImage.class]) return;
                             dispatch_async(dispatch_get_main_queue(), ^{
-                                entry[@"icon"] = obj;
-                                [MULinkMetadataCache() setObject:[entry copy] forKey:key];
-                                MURichLinkCardView *card2 = weakSelf;
-                                if (card2 && [card2->_url.absoluteString isEqualToString:key]) {
-                                    card2->_iconView.contentMode = UIViewContentModeScaleAspectFill;
-                                    card2->_iconView.image = (UIImage *)obj;
-                                }
+                                entry[@"icon"] = obj; [sCache setObject:[entry copy] forKey:key];
+                                MURichLinkCardView *c2 = ws;
+                                if (c2 && [c2->_url.absoluteString isEqualToString:key]) { c2->_iconView.contentMode = UIViewContentModeScaleAspectFill; c2->_iconView.image = (UIImage *)obj; }
                             });
                         }];
                     }
                 });
-            };
-            ((void (*)(id, SEL, NSURL *, void (^)(id, NSError *)))objc_msgSend)(provider, startSel, url, handler);
+            }];
         }
     }
 }
-
 - (void)layoutSubviews {
-    [super layoutSubviews];
-    CGSize sz = self.bounds.size;
+    [super layoutSubviews]; CGSize sz = self.bounds.size;
     _iconView.frame = CGRectMake(10.0, (sz.height - 42.0) * 0.5, 42.0, 42.0);
     _chevronView.frame = CGRectMake(sz.width - 22.0, (sz.height - 14.0) * 0.5, 10.0, 14.0);
-    CGFloat textX = CGRectGetMaxX(_iconView.frame) + 10.0;
-    CGFloat textW = MAX(0.0, CGRectGetMinX(_chevronView.frame) - textX - 8.0);
-    _titleLabel.frame = CGRectMake(textX, 11.0, textW, 20.0);
-    _domainLabel.frame = CGRectMake(textX, 32.0, textW, 17.0);
+    CGFloat tx = CGRectGetMaxX(_iconView.frame) + 10.0, tw = MAX(0.0, CGRectGetMinX(_chevronView.frame) - tx - 8.0);
+    _titleLabel.frame = CGRectMake(tx, 11.0, tw, 20.0); _domainLabel.frame = CGRectMake(tx, 32.0, tw, 17.0);
 }
 @end
 
-#pragma mark - Layout Measurement
+#pragma mark - Layout Measurement & 64-bit FNV-1a Cache
 
 @interface MUMessageLayout : NSObject
-@property(nonatomic) CGRect timeSeparatorPillRect;
-@property(nonatomic) CGRect headingRect;
-@property(nonatomic) CGRect replyBlockRect;
-@property(nonatomic) CGRect replyBarRect;
-@property(nonatomic) CGRect replyAuthorRect;
-@property(nonatomic) CGRect replyTextRect;
-@property(nonatomic) CGRect bubbleRect;
-@property(nonatomic) CGRect textBubbleRect;
-@property(nonatomic) CGRect messageRect;
-@property(nonatomic) CGRect inlineTimeRect;
+@property(nonatomic) CGRect timeSeparatorPillRect, headingRect, replyBlockRect, replyBarRect, replyAuthorRect, replyTextRect, bubbleRect, textBubbleRect, messageRect, inlineTimeRect, linkCardRect, metadataRect;
+@property(nonatomic) CGFloat height, headingTextWidth, measuredWidth;
 @property(nonatomic) BOOL inlineTimeUsesPill;
-@property(nonatomic) CGRect linkCardRect;
-@property(nonatomic) CGRect metadataRect;
-@property(nonatomic) CGFloat height;
 @property(nonatomic) NSUInteger jumboEmojiCount;
-@property(nonatomic,copy) NSArray<NSValue *> *textLineRectsInMessage;
-@property(nonatomic,copy) NSArray<NSValue *> *textWordRectsInMessage;
-@property(nonatomic,copy) NSArray<NSValue *> *imageRects;
+@property(nonatomic) uint64_t cacheKey;
+@property(nonatomic,copy) UIContentSizeCategory measuredCategory;
+@property(nonatomic,copy) NSArray<NSValue *> *textLineRectsInMessage, *textWordRectsInMessage, *imageRects;
 @end
 @implementation MUMessageLayout
 @end
 
-static UIFont *MUMessageFont(UIFontTextStyle style, UITraitCollection *traits) {
-    return [UIFont preferredFontForTextStyle:style compatibleWithTraitCollection:traits];
+static inline UIFont *MUMessageFont(UIFontTextStyle s, UITraitCollection *tc) { return [UIFont preferredFontForTextStyle:s compatibleWithTraitCollection:tc]; }
+static inline UIFont *MUSysFont(UIFontTextStyle s, UIFontWeight w, UITraitCollection *tc) { return [UIFont systemFontOfSize:MUMessageFont(s, tc).pointSize weight:w]; }
+static inline UIFont *MUInlineTimestampFont(UITraitCollection *tc) { return [UIFont monospacedDigitSystemFontOfSize:MAX(10.5, MIN(13.0, MUMessageFont(UIFontTextStyleCaption2, tc).pointSize - 0.5)) weight:UIFontWeightRegular]; }
+static inline NSString *MUDisplayInlineTimeString(MUMessageCellConfiguration *cfg) { return cfg.sideTimestampText.length ? (cfg.rightSide ? [cfg.sideTimestampText stringByAppendingString:@" ✓"] : cfg.sideTimestampText) : nil; }
+static inline UIFont *MUMessageBodyFont(NSUInteger jumbo, UITraitCollection *tc) { return jumbo == 1 ? [UIFont systemFontOfSize:46.0] : (jumbo == 2 ? [UIFont systemFontOfSize:36.0] : (jumbo == 3 ? [UIFont systemFontOfSize:30.0] : MUMessageFont(UIFontTextStyleBody, tc))); }
+static CGSize MUMessageTextSize(NSString *text, UIFont *font, CGFloat w) {
+    if (!text.length) return CGSizeZero;
+    CGRect r = [text boundingRectWithSize:CGSizeMake(MAX(1.0, w), CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName: font} context:nil];
+    return CGSizeMake(ceil(r.size.width), ceil(r.size.height));
+}
+static inline uint64_t MUFNV64Mix(uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ULL; }
+static uint64_t MUFNV64Str(uint64_t h, NSString *s) {
+    h = MUFNV64Mix(h, 0x9E3779B97F4A7C15ULL); NSUInteger len = s.length; if (!len) return h;
+    h = MUFNV64Mix(h, len);
+    const char *cs = CFStringGetCStringPtr((__bridge CFStringRef)s, kCFStringEncodingUTF8);
+    if (cs) { for (const unsigned char *p = (const unsigned char *)cs; *p; p++) h = (h ^ *p) * 1099511628211ULL; return h; }
+    unichar buf[128];
+    for (NSUInteger pos = 0; pos < len; ) {
+        NSUInteger ch = MIN(len - pos, (NSUInteger)128); [s getCharacters:buf range:NSMakeRange(pos, ch)];
+        for (NSUInteger i = 0; i < ch; i++) h = (h ^ buf[i]) * 1099511628211ULL;
+        pos += ch;
+    }
+    return h;
+}
+static NSNumber *MUMessageLayoutCacheKey(MUMessageCellConfiguration *cfg, CGFloat width, UITraitCollection *traits) {
+    uint64_t h = MUFNV64Str(MUFNV64Mix(14695981039346656037ULL, (uint64_t)lrint(width * 2.0)), traits.preferredContentSizeCategory);
+    if (cfg.cacheToken != 0) return @(MUFNV64Mix(h, cfg.cacheToken));
+    h = MUFNV64Mix(h, (cfg.rightSide ? 1 : 0) | (cfg.hasUpperClusterNeighbor ? 2 : 0) | (cfg.hasLowerClusterNeighbor ? 4 : 0) | (cfg.isDirectMessage ? 8 : 0));
+    h = MUFNV64Str(MUFNV64Str(MUFNV64Str(MUFNV64Str(h, cfg.effectIdentifier), cfg.timeSeparatorText), cfg.sideTimestampText), cfg.heading);
+    h = MUFNV64Str(MUFNV64Str(MUFNV64Str(MUFNV64Str(MUFNV64Str(h, cfg.replyAuthor), cfg.replyPreview), cfg.footer), cfg.primaryLinkURL.absoluteString), cfg.message);
+    NSArray *images = (NSArray *)cfg.imageSizes ?: (NSArray *)cfg.images; h = MUFNV64Mix(h, images.count);
+    for (id img in images) { CGSize sz = [img isKindOfClass:NSValue.class] ? [img CGSizeValue] : [(UIImage *)img size]; h = MUFNV64Mix(MUFNV64Mix(h, (uint64_t)lrint(sz.width)), (uint64_t)lrint(sz.height)); }
+    return @(h);
 }
 
-static UIFont *MUInlineTimestampFont(UITraitCollection *traits) {
-    CGFloat base = [MUMessageFont(UIFontTextStyleCaption2, traits) pointSize];
-    return [UIFont monospacedDigitSystemFontOfSize:MAX(10.5, MIN(13.0, base - 0.5)) weight:UIFontWeightRegular];
-}
+static MUMessageLayout *MUMessageMeasureWithConfig(MUMessageCellConfiguration *cfg, CGFloat width, UITraitCollection *traits) {
+    static NSCache<NSNumber *, MUMessageLayout *> *sLayoutCache; static dispatch_once_t lo;
+    dispatch_once(&lo, ^{ sLayoutCache = [NSCache new]; sLayoutCache.countLimit = 512; });
+    UIContentSizeCategory cat = traits.preferredContentSizeCategory ?: @"";
+    NSNumber *cacheKey = MUMessageLayoutCacheKey(cfg, width, traits); uint64_t keyVal = cacheKey.unsignedLongLongValue;
+    if ([cfg.precomputedLayout isKindOfClass:MUMessageLayout.class]) {
+        MUMessageLayout *pre = (MUMessageLayout *)cfg.precomputedLayout;
+        if (pre.cacheKey == keyVal && fabs(pre.measuredWidth - width) <= 0.2 && [pre.measuredCategory isEqualToString:cat]) return pre;
+    }
+    MUMessageLayout *cached = [sLayoutCache objectForKey:cacheKey];
+    if (cached) { cfg.precomputedLayout = cached; return cached; }
 
-static NSString *MUDisplayInlineTimeString(MUMessageCellConfiguration *cfg) {
-    if (!cfg.sideTimestampText.length) return nil;
-    return cfg.rightSide ? [NSString stringWithFormat:@"%@ ✓", cfg.sideTimestampText] : cfg.sideTimestampText;
-}
-
-static CGSize MUMessageTextSize(NSString *text, UIFont *font, CGFloat width) {
-    if (text.length == 0) return CGSizeZero;
-    CGRect rect = [text boundingRectWithSize:CGSizeMake(MAX(1.0, width), CGFLOAT_MAX)
-                                     options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                                  attributes:@{NSFontAttributeName: font}
-                                     context:nil];
-    return CGSizeMake(ceil(rect.size.width), ceil(rect.size.height));
-}
-
-static UIFont *MUMessageBodyFont(NSUInteger jumboCount, UITraitCollection *traits) {
-    if (jumboCount == 1) return [UIFont systemFontOfSize:46.0];
-    if (jumboCount == 2) return [UIFont systemFontOfSize:36.0];
-    if (jumboCount == 3) return [UIFont systemFontOfSize:30.0];
-    return MUMessageFont(UIFontTextStyleBody, traits);
-}
-
-static MUMessageLayout *MUMessageMeasureWithConfig(MUMessageCellConfiguration *cfg,
-                                                   CGFloat width,
-                                                   UITraitCollection *traits) {
     MUMessageLayout *layout = [MUMessageLayout new];
-    CGFloat availableWidth = MAX(1.0, width - 2.0 * (MUMessageInset + 6.0));
-    CGFloat maxBubbleWidth = MIN(520.0, availableWidth * 0.80);
-
+    CGFloat availW = MAX(1.0, width - 2.0 * (MUMessageInset + 6.0)), maxBubbleW = MIN(520.0, availW * 0.80);
     NSArray *images = (NSArray *)cfg.imageSizes ?: (NSArray *)cfg.images;
-    BOOL hasReply = cfg.replyPreview.length > 0;
-    BOOL hasLinkCard = cfg.primaryLinkURL != nil;
-    NSUInteger jumboCount = (!images.count && !hasReply && !hasLinkCard) ? MUJumboEmojiCount(cfg.message) : 0;
-    layout.jumboEmojiCount = jumboCount;
+    BOOL hasReply = cfg.replyPreview.length > 0, hasLinkCard = cfg.primaryLinkURL != nil;
+    NSUInteger jumbo = (!images.count && !hasReply && !hasLinkCard) ? MUJumboEmojiCount(cfg.message) : 0;
+    layout.jumboEmojiCount = jumbo;
 
-    UIFont *bodyFont = MUMessageBodyFont(jumboCount, traits);
-    CGFloat padH = jumboCount > 0 ? 2.0 : MUMessagePaddingH;
-    CGFloat padV = jumboCount > 0 ? 2.0 : MUMessagePaddingV;
-    CGFloat maxTextWidth = MAX(1.0, maxBubbleWidth - 2.0 * padH);
+    UIFont *bodyFont = MUMessageBodyFont(jumbo, traits);
+    CGFloat padH = jumbo ? 2.0 : MUMessagePaddingH, padV = jumbo ? 2.0 : MUMessagePaddingV, maxTextW = MAX(1.0, maxBubbleW - 2.0 * padH);
+    CGFloat textW = 0.0, textH = 0.0, lastLineW = 0.0;
+    if ([cfg.effectIdentifier isEqualToString:@"invisible_ink"]) {
+        NSArray<NSValue *> *lines = nil, *words = nil;
+        MUTextExtractLineAndWordRects(cfg.message, bodyFont, maxTextW, &lines, &words);
+        layout.textLineRectsInMessage = lines; layout.textWordRectsInMessage = words;
+        for (NSValue *v in lines) { CGRect lr = v.CGRectValue; textW = MAX(textW, ceil(CGRectGetMaxX(lr))); textH = MAX(textH, ceil(CGRectGetMaxY(lr))); }
+        if (!lines.count && cfg.message.length) { CGSize fb = MUMessageTextSize(cfg.message, bodyFont, maxTextW); textW = fb.width; textH = fb.height; }
+        lastLineW = lines.count ? ceil(lines.lastObject.CGRectValue.size.width) : textW;
+    } else if (cfg.message.length) MUMeasureTextWithCoreText(cfg.message, bodyFont, maxTextW, &textW, &textH, &lastLineW);
 
-    BOOL needWords = [cfg.effectIdentifier isEqualToString:@"invisible_ink"];
-    NSArray<NSValue *> *lineRects = nil;
-    NSArray<NSValue *> *wordRects = nil;
-    MUTextExtractLineAndWordRects(cfg.message, bodyFont, maxTextWidth, &lineRects, needWords ? &wordRects : NULL);
-    layout.textLineRectsInMessage = lineRects;
-    layout.textWordRectsInMessage = wordRects;
-
-    CGFloat measuredTextW = 0.0;
-    CGFloat measuredTextH = 0.0;
-    for (NSValue *val in lineRects) {
-        CGRect lr = val.CGRectValue;
-        measuredTextW = MAX(measuredTextW, ceil(CGRectGetMaxX(lr)));
-        measuredTextH = MAX(measuredTextH, ceil(CGRectGetMaxY(lr)));
-    }
-    if (lineRects.count == 0 && cfg.message.length > 0) {
-        CGSize fallback = MUMessageTextSize(cfg.message, bodyFont, maxTextWidth);
-        measuredTextW = fallback.width;
-        measuredTextH = fallback.height;
-    }
-
-    // Telegram-iOS Inline Timestamp math (tucked beside last line when room permits, or compact row below)
-    NSString *inlineTimeText = MUDisplayInlineTimeString(cfg);
-    UIFont *inlineTimeFont = MUInlineTimestampFont(traits);
-    CGSize inlineTimeSize = inlineTimeText.length ? MUMessageTextSize(inlineTimeText, inlineTimeFont, 120.0) : CGSizeZero;
-
-    // Telegram-iOS Embedded In-Bubble Reply Quote measurement
-    CGFloat replyInnerWidth = 0.0;
-    CGFloat replyBlockHeight = 0.0;
-    UIFont *replyCapFont = MUMessageFont(UIFontTextStyleCaption1, traits);
-    UIFont *replyAuthorFont = [UIFont systemFontOfSize:replyCapFont.pointSize weight:UIFontWeightSemibold];
+    NSString *inlineTime = MUDisplayInlineTimeString(cfg);
+    CGSize timeSz = inlineTime.length ? MUMessageTextSize(inlineTime, MUInlineTimestampFont(traits), 120.0) : CGSizeZero;
+    CGFloat replyInnerW = 0.0, replyH = 0.0;
+    UIFont *replyCap = hasReply ? MUMessageFont(UIFontTextStyleCaption1, traits) : nil;
+    UIFont *replyAuth = hasReply ? MUSysFont(UIFontTextStyleCaption1, UIFontWeightSemibold, traits) : nil;
     if (hasReply) {
-        CGFloat maxReplyTextW = MAX(40.0, maxTextWidth - 18.0);
-        CGSize authSz = cfg.replyAuthor.length ? MUMessageTextSize(cfg.replyAuthor, replyAuthorFont, maxReplyTextW) : CGSizeZero;
-        CGSize prevSz = MUMessageTextSize(cfg.replyPreview, replyCapFont, maxReplyTextW);
-        CGFloat clampedPrevH = MIN(ceil(replyCapFont.lineHeight), prevSz.height);
-        replyInnerWidth = MIN(maxTextWidth, MAX(authSz.width, MIN(maxReplyTextW, prevSz.width)) + 18.0);
-        replyBlockHeight = (authSz.height > 0 ? authSz.height + 1.0 : 0.0) + clampedPrevH + 10.0;
+        CGFloat maxRW = MAX(40.0, maxTextW - 18.0);
+        CGSize aSz = cfg.replyAuthor.length ? MUMessageTextSize(cfg.replyAuthor, replyAuth, maxRW) : CGSizeZero;
+        CGSize pSz = MUMessageTextSize(cfg.replyPreview, replyCap, maxRW);
+        replyInnerW = MIN(maxTextW, MAX(aSz.width, MIN(maxRW, pSz.width)) + 18.0);
+        replyH = (aSz.height > 0 ? aSz.height + 1.0 : 0.0) + MIN(ceil(replyCap.lineHeight), pSz.height) + 10.0;
     }
 
-    BOOL hasTextBubble = (measuredTextH > 0 || hasReply || (!images.count && !hasLinkCard));
-    CGFloat extraInlineTimeRowH = 0.0;
-    CGFloat textBubbleWidth = 44.0;
-
-    if (jumboCount > 0) {
-        textBubbleWidth = MAX(44.0, measuredTextW + 4.0);
-        if (inlineTimeSize.width > 0) {
-            extraInlineTimeRowH = inlineTimeSize.height + 6.0;
-            textBubbleWidth = MAX(textBubbleWidth, inlineTimeSize.width + 14.0);
-        }
+    BOOL hasTextBubble = (textH > 0 || hasReply || (!images.count && !hasLinkCard));
+    CGFloat extraTimeRowH = 0.0, textBubbleW = 44.0;
+    if (jumbo > 0) {
+        textBubbleW = MAX(44.0, textW + 4.0);
+        if (timeSz.width > 0) { extraTimeRowH = timeSz.height + 6.0; textBubbleW = MAX(textBubbleW, timeSz.width + 14.0); }
     } else if (hasTextBubble) {
-        CGFloat lastLineW = lineRects.count > 0 ? ceil([lineRects.lastObject CGRectValue].size.width) : measuredTextW;
-        CGFloat baseInnerW = MAX(measuredTextW, replyInnerWidth);
-        if (inlineTimeSize.width > 0) {
-            CGFloat sameLineW = lastLineW + 8.0 + inlineTimeSize.width;
-            if (measuredTextH > 0 && sameLineW <= maxTextWidth) {
-                baseInnerW = MAX(baseInnerW, sameLineW);
-            } else {
-                baseInnerW = MAX(baseInnerW, inlineTimeSize.width + 4.0);
-                extraInlineTimeRowH = inlineTimeSize.height + 2.0;
-            }
+        CGFloat baseW = MAX(textW, replyInnerW);
+        if (timeSz.width > 0) {
+            CGFloat sameLineW = lastLineW + 8.0 + timeSz.width;
+            if (textH > 0 && sameLineW <= maxTextW) baseW = MAX(baseW, sameLineW);
+            else { baseW = MAX(baseW, timeSz.width + 4.0); extraTimeRowH = timeSz.height + 2.0; }
         }
-        textBubbleWidth = MAX(52.0, baseInnerW + 2.0 * padH);
+        textBubbleW = MAX(52.0, baseW + 2.0 * padH);
     }
 
-    CGFloat contentWidth = hasTextBubble ? textBubbleWidth : 40.0;
-
-    NSMutableArray<NSValue *> *imageSizes = [NSMutableArray array];
-    for (id image in images) {
-        CGSize size = [image isKindOfClass:NSValue.class] ? [image CGSizeValue] : [(UIImage *)image size];
-        if (size.width <= 0 || size.height <= 0) {
-            [imageSizes addObject:[NSValue valueWithCGSize:CGSizeZero]];
-            continue;
-        }
-        CGFloat scale = MIN(1.0, MIN(maxBubbleWidth / size.width, 300.0 / size.height));
-        size = CGSizeMake(MAX(64.0, floor(size.width * scale)), MAX(48.0, floor(size.height * scale)));
-        contentWidth = MAX(contentWidth, size.width);
-        [imageSizes addObject:[NSValue valueWithCGSize:size]];
+    CGFloat contentW = hasTextBubble ? textBubbleW : 40.0;
+    NSMutableArray<NSValue *> *imgSizes = images.count ? [NSMutableArray arrayWithCapacity:images.count] : nil;
+    for (id img in images) {
+        CGSize s = [img isKindOfClass:NSValue.class] ? [img CGSizeValue] : [(UIImage *)img size];
+        if (s.width <= 0 || s.height <= 0) { [imgSizes addObject:[NSValue valueWithCGSize:CGSizeZero]]; continue; }
+        CGFloat sc = MIN(1.0, MIN(maxBubbleW / s.width, 300.0 / s.height));
+        s = CGSizeMake(MAX(64.0, floor(s.width * sc)), MAX(48.0, floor(s.height * sc)));
+        contentW = MAX(contentW, s.width); [imgSizes addObject:[NSValue valueWithCGSize:s]];
     }
-
-    CGFloat linkCardWidth = hasLinkCard ? MIN(maxBubbleWidth, MAX(236.0, contentWidth)) : 0.0;
-    if (hasLinkCard) contentWidth = MAX(contentWidth, linkCardWidth);
+    CGFloat linkW = hasLinkCard ? MIN(maxBubbleW, MAX(236.0, contentW)) : 0.0; if (hasLinkCard) contentW = MAX(contentW, linkW);
 
     CGFloat y = cfg.hasUpperClusterNeighbor ? 1.5 : 5.0;
-
-    // 1. Centered Telegram-Style Translucent Date Pill
-    if (cfg.timeSeparatorText.length > 0) {
-        y = 8.0;
-        UIFont *sepFont = [UIFont systemFontOfSize:[MUMessageFont(UIFontTextStyleCaption2, traits) pointSize] weight:UIFontWeightSemibold];
-        CGSize sepSz = MUMessageTextSize(cfg.timeSeparatorText, sepFont, availableWidth - 24.0);
-        CGFloat pillW = sepSz.width + 20.0;
-        CGFloat pillH = MAX(22.0, sepSz.height + 6.0);
-        layout.timeSeparatorPillRect = CGRectMake((width - pillW) * 0.5, y, pillW, pillH);
-        y += pillH + 8.0;
+    if (cfg.timeSeparatorText.length) {
+        y = 8.0; CGSize sSz = MUMessageTextSize(cfg.timeSeparatorText, MUSysFont(UIFontTextStyleCaption2, UIFontWeightSemibold, traits), availW - 24.0);
+        CGFloat pw = sSz.width + 20.0, ph = MAX(22.0, sSz.height + 6.0);
+        layout.timeSeparatorPillRect = CGRectMake((width - pw) * 0.5, y, pw, ph); y += ph + 8.0;
+    }
+    if (cfg.heading.length) {
+        CGSize hSz = MUMessageTextSize(cfg.heading, MUSysFont(UIFontTextStyleCaption1, cfg.isDirectMessage ? UIFontWeightSemibold : UIFontWeightMedium, traits), availW - 28.0);
+        CGFloat ind = cfg.rightSide ? MUMessageInset + 6.0 : MUMessageInset + 12.0;
+        layout.headingRect = CGRectMake(ind, y, width - 2.0 * ind, hSz.height); layout.headingTextWidth = hSz.width; y += hSz.height + 3.0;
     }
 
-    // 2. Cluster Sender / DM Header
-    if (cfg.heading.length > 0) {
-        UIFont *headFont = MUMessageFont(UIFontTextStyleCaption1, traits);
-        CGSize headSz = MUMessageTextSize(cfg.heading, headFont, availableWidth - 28.0);
-        CGFloat headIndent = cfg.rightSide ? MUMessageInset + 6.0 : MUMessageInset + 12.0;
-        layout.headingRect = CGRectMake(headIndent, y, width - 2.0 * headIndent, headSz.height);
-        y += headSz.height + 3.0;
-    }
-
-    // 3. Main Bubble (with Embedded In-Bubble Reply Quote + Text + Inline Timestamp), Photos & Rich Link Card
-    CGFloat bubbleWidth = contentWidth;
-    CGFloat x = cfg.rightSide ? (width - MUMessageInset - 6.0 - bubbleWidth) : (MUMessageInset + 6.0);
-    CGFloat bubbleY = y;
-
+    CGFloat bubbleW = contentW, x = cfg.rightSide ? (width - MUMessageInset - 6.0 - bubbleW) : (MUMessageInset + 6.0), bubbleY = y;
+    CGFloat pillW = timeSz.width + 12.0, pillH = timeSz.height + 4.0;
     if (hasTextBubble) {
-        CGFloat textX = cfg.rightSide ? (x + bubbleWidth - textBubbleWidth) : x;
-        if (jumboCount > 0) {
-            CGFloat emojiBoxH = measuredTextH + 4.0;
-            layout.textBubbleRect = CGRectMake(textX, y, textBubbleWidth, emojiBoxH + extraInlineTimeRowH);
-            CGFloat emojiX = cfg.rightSide ? (textX + textBubbleWidth - measuredTextW - 2.0) : (textX + 2.0);
-            layout.messageRect = CGRectMake(emojiX, y + 2.0, measuredTextW, measuredTextH);
-            if (inlineTimeSize.width > 0) {
-                CGFloat pillW = inlineTimeSize.width + 12.0;
-                CGFloat pillH = inlineTimeSize.height + 4.0;
-                CGFloat pillX = cfg.rightSide ? (CGRectGetMaxX(layout.textBubbleRect) - pillW) : textX;
-                layout.inlineTimeRect = CGRectMake(pillX, y + emojiBoxH + 1.0, pillW, pillH);
-                layout.inlineTimeUsesPill = YES;
-            }
-            y += emojiBoxH + extraInlineTimeRowH;
+        CGFloat tx = MUAlignX(cfg.rightSide, x, bubbleW, textBubbleW);
+        if (jumbo > 0) {
+            CGFloat boxH = textH + 4.0;
+            layout.textBubbleRect = CGRectMake(tx, y, textBubbleW, boxH + extraTimeRowH);
+            layout.messageRect = CGRectMake(MUAlignX(cfg.rightSide, tx + 2.0, textBubbleW - 4.0, textW), y + 2.0, textW, textH);
+            if (timeSz.width > 0) { layout.inlineTimeRect = CGRectMake(MUAlignX(cfg.rightSide, tx, textBubbleW, pillW), y + boxH + 1.0, pillW, pillH); layout.inlineTimeUsesPill = YES; }
+            y += boxH + extraTimeRowH;
         } else {
-            CGFloat innerCursorY = y + padV;
+            CGFloat cy = y + padV;
             if (hasReply) {
-                CGFloat blockW = textBubbleWidth - 2.0 * (padH - 2.0);
-                CGFloat blockX = textX + (padH - 2.0);
-                layout.replyBlockRect = CGRectMake(blockX, innerCursorY, blockW, replyBlockHeight);
-                layout.replyBarRect = CGRectMake(blockX, innerCursorY, 3.0, replyBlockHeight);
-                CGFloat textLeft = blockX + 9.0;
-                CGFloat textAvailW = MAX(10.0, blockW - 14.0);
-                CGFloat rY = innerCursorY + 4.5;
-                if (cfg.replyAuthor.length > 0) {
-                    CGFloat authH = ceil(replyAuthorFont.lineHeight);
-                    layout.replyAuthorRect = CGRectMake(textLeft, rY, textAvailW, authH);
-                    rY += authH + 1.0;
-                }
-                layout.replyTextRect = CGRectMake(textLeft, rY, textAvailW, ceil(replyCapFont.lineHeight));
-                innerCursorY += replyBlockHeight + (measuredTextH > 0 ? 5.0 : 0.0);
+                CGFloat bw = textBubbleW - 2.0 * (padH - 2.0), bx = tx + (padH - 2.0), rl = bx + 9.0, rw = MAX(10.0, bw - 14.0), ry = cy + 4.5;
+                layout.replyBlockRect = CGRectMake(bx, cy, bw, replyH); layout.replyBarRect = CGRectMake(bx, cy, 3.0, replyH);
+                if (cfg.replyAuthor.length) { CGFloat ah = ceil(replyAuth.lineHeight); layout.replyAuthorRect = CGRectMake(rl, ry, rw, ah); ry += ah + 1.0; }
+                layout.replyTextRect = CGRectMake(rl, ry, rw, ceil(replyCap.lineHeight)); cy += replyH + (textH > 0 ? 5.0 : 0.0);
             }
-            if (measuredTextH > 0) {
-                layout.messageRect = CGRectMake(textX + padH, innerCursorY, textBubbleWidth - 2.0 * padH, measuredTextH);
-                innerCursorY += measuredTextH;
-            }
-            innerCursorY += extraInlineTimeRowH;
-            CGFloat textHeight = MAX(35.0, (innerCursorY + padV) - y);
-            layout.textBubbleRect = CGRectMake(textX, y, textBubbleWidth, textHeight);
-            if (inlineTimeSize.width > 0) {
-                layout.inlineTimeRect = CGRectMake(CGRectGetMaxX(layout.textBubbleRect) - padH + 2.0 - inlineTimeSize.width,
-                                                   CGRectGetMaxY(layout.textBubbleRect) - 5.5 - inlineTimeSize.height,
-                                                   inlineTimeSize.width,
-                                                   inlineTimeSize.height);
-                layout.inlineTimeUsesPill = NO;
-            }
-            y += textHeight;
+            if (textH > 0) { layout.messageRect = CGRectMake(tx + padH, cy, textBubbleW - 2.0 * padH, textH); cy += textH; }
+            CGFloat th = MAX(35.0, (cy + extraTimeRowH + padV) - y); layout.textBubbleRect = CGRectMake(tx, y, textBubbleW, th);
+            if (timeSz.width > 0) { layout.inlineTimeRect = CGRectMake(CGRectGetMaxX(layout.textBubbleRect) - padH + 2.0 - timeSz.width, CGRectGetMaxY(layout.textBubbleRect) - 5.5 - timeSz.height, timeSz.width, timeSz.height); layout.inlineTimeUsesPill = NO; }
+            y += th;
         }
     }
-
-    NSMutableArray<NSValue *> *imageRects = [NSMutableArray array];
-    for (NSValue *value in imageSizes) {
-        CGSize size = value.CGSizeValue;
-        if (y > bubbleY && size.height > 0) y += 4.0;
-        CGFloat imageX = cfg.rightSide ? (x + bubbleWidth - size.width) : x;
-        CGRect rect = CGRectMake(imageX, y, size.width, size.height);
-        [imageRects addObject:[NSValue valueWithCGRect:rect]];
-        y += size.height;
+    NSMutableArray<NSValue *> *imgRects = imgSizes.count ? [NSMutableArray arrayWithCapacity:imgSizes.count] : nil;
+    for (NSValue *v in imgSizes) {
+        CGSize s = v.CGSizeValue; if (y > bubbleY && s.height > 0) y += 4.0;
+        [imgRects addObject:[NSValue valueWithCGRect:CGRectMake(MUAlignX(cfg.rightSide, x, bubbleW, s.width), y, s.width, s.height)]]; y += s.height;
     }
-
-    // Photo-only message gets Telegram's translucent corner timestamp badge inside the bottom-right of the last photo
-    if (!hasTextBubble && imageRects.count > 0 && inlineTimeSize.width > 0) {
-        CGRect lastImg = [imageRects.lastObject CGRectValue];
-        CGFloat pillW = inlineTimeSize.width + 12.0;
-        CGFloat pillH = inlineTimeSize.height + 4.0;
-        layout.inlineTimeRect = CGRectMake(CGRectGetMaxX(lastImg) - pillW - 7.0,
-                                           CGRectGetMaxY(lastImg) - pillH - 6.0,
-                                           pillW, pillH);
-        layout.inlineTimeUsesPill = YES;
+    if (!hasTextBubble && imgRects.count && timeSz.width > 0) {
+        CGRect li = imgRects.lastObject.CGRectValue;
+        layout.inlineTimeRect = CGRectMake(CGRectGetMaxX(li) - pillW - 7.0, CGRectGetMaxY(li) - pillH - 6.0, pillW, pillH); layout.inlineTimeUsesPill = YES;
     }
-
-    if (hasLinkCard) {
-        if (y > bubbleY) y += 4.0;
-        CGFloat cardX = cfg.rightSide ? (x + bubbleWidth - linkCardWidth) : x;
-        layout.linkCardRect = CGRectMake(cardX, y, linkCardWidth, MURichLinkCardHeight);
-        y += MURichLinkCardHeight;
+    if (hasLinkCard) { if (y > bubbleY) y += 4.0; layout.linkCardRect = CGRectMake(MUAlignX(cfg.rightSide, x, bubbleW, linkW), y, linkW, MURichLinkCardHeight); y += MURichLinkCardHeight; }
+    layout.bubbleRect = CGRectMake(x, bubbleY, bubbleW, y - bubbleY); layout.imageRects = imgRects ?: @[];
+    if (cfg.footer.length) {
+        CGSize mSz = MUMessageTextSize(cfg.footer, MUMessageFont(UIFontTextStyleCaption2, traits), availW);
+        if (mSz.height > 0) { y += 3.0; layout.metadataRect = CGRectMake(MUMessageInset + 10.0, y, width - 2.0 * (MUMessageInset + 10.0), mSz.height); y += mSz.height; }
     }
-
-    layout.bubbleRect = CGRectMake(x, bubbleY, bubbleWidth, y - bubbleY);
-    layout.imageRects = imageRects;
-
-    // 4. Optional Attachment Footer (only when explicitly supplied)
-    if (cfg.footer.length > 0) {
-        CGSize metaSz = MUMessageTextSize(cfg.footer, MUMessageFont(UIFontTextStyleCaption2, traits), availableWidth);
-        if (metaSz.height > 0) {
-            y += 3.0;
-            layout.metadataRect = CGRectMake(MUMessageInset + 10.0, y, width - 2.0 * (MUMessageInset + 10.0), metaSz.height);
-            y += metaSz.height;
-        }
-    }
-
-    CGFloat bottomPad = cfg.hasLowerClusterNeighbor ? 1.5 : 5.5;
-    layout.height = ceil(y + bottomPad);
+    layout.height = ceil(y + (cfg.hasLowerClusterNeighbor ? 1.5 : 5.5));
+    layout.measuredWidth = width; layout.measuredCategory = cat; layout.cacheKey = keyVal;
+    [sLayoutCache setObject:layout forKey:cacheKey]; cfg.precomputedLayout = layout;
     return layout;
 }
 
 #pragma mark - Inner Bubble Content View
 
-@interface MUMessageBubbleView : UIView <UIContextMenuInteractionDelegate, UITextViewDelegate> {
-    MUMessageCellConfiguration *_config;
-    BOOL _hasConfiguration;
-    MUMessageLayout *_cachedLayout;
-    CGFloat _cachedLayoutWidth;
-    UIContentSizeCategory _cachedContentSizeCategory;
-    CGRect _selectionBubbleRect;
-    BOOL _selected;
-    BOOL _contextMenuActive;
-    BOOL _flightHidden;
-    BOOL _extractedForFlight;
-    NSUInteger _textRevealGen;
-    CGFloat _replySwipeOffset;
-    UIColor *_viewportOutgoingColor;
-
-    __weak MUMessageBubbleTableViewCell *_cell;
-    UIContextMenuInteraction *_contextMenuInteraction;
-
-    UIView *_timeSeparatorPillView;
-    UILabel *_timeSeparatorLabel;
-    UILabel *_headingLabel;
-    UIImageView *_speakingBadgeView;
-    UIView *_slidingClusterContainer;
-    MUMessageBubbleBackgroundView *_bubbleBackground;
-    UIView *_replyBlockBackground;
-    UIView *_replyBarView;
-    UILabel *_replyAuthorLabel;
-    UILabel *_replyLabel;
-    UITextView *_messageLabel;
-    UIView *_textSpotMaskContainer;
-    UIImageView *_textSpotMaskImageView;
-    UILabel *_inlineTimestampLabel;
-    NSMutableArray<UIImageView *> *_imageViews;
-    MURichLinkCardView *_linkCardView;
-    MUInvisibleInkOverlayView *_invisibleInkView;
-    UILabel *_metadataLabel;
-    UIImageView *_replySwipeIconView;
-}
+@interface MUMessageBubbleView : UIView <UIContextMenuInteractionDelegate, UITextViewDelegate>
 @property(nonatomic,readonly) BOOL hasConfiguration;
-- (instancetype)initWithFrame:(CGRect)frame andTableViewCell:(MUMessageBubbleTableViewCell *)cell;
-- (void)applyConfiguration:(MUMessageCellConfiguration *)config animateTailMorph:(BOOL)animateTail;
-- (void)setSenderIsSpeaking:(BOOL)speaking animated:(BOOL)animated;
-- (void)setReplySwipeOffset:(CGFloat)offset;
-- (void)setViewportOutgoingColor:(UIColor *)color;
-- (void)setFlightContentHidden:(BOOL)hidden;
-- (BOOL)isFlightContentHidden;
-- (BOOL)isInvisibleInkRevealed;
-- (void)revealInvisibleInkAtPoint:(CGPoint)pointInView animated:(BOOL)animated;
-- (void)playBubbleEffect:(NSString *)effectIdentifier;
-- (CGRect)textBubbleBackgroundFrameInView:(UIView *)targetView;
-- (UIColor *)resolvedBubbleColor;
-- (BOOL)isJumboEmojiBubble;
-- (UIView *)extractClusterContainerForFlightTransition;
-- (void)restoreExtractedClusterContainer;
-- (void)animateExtractedMorphFromCapsuleSize:(CGSize)capsuleSize
-                     composerContentSnapshot:(UIView *)composerContentSnapshot
-                          textFrameInCapsule:(CGRect)textFrameInCapsule
-                            initialFillColor:(UIColor *)initialFillColor
-                          horizontalDuration:(CFTimeInterval)horizontalDuration
-                            verticalDuration:(CFTimeInterval)verticalDuration;
-- (BOOL)attachmentFooterContainsPoint:(CGPoint)point;
-- (NSInteger)imageIndexAtPoint:(CGPoint)point;
-- (BOOL)isEditMenuVisible;
-- (void)dismissEditMenu;
-- (void)setSelected:(BOOL)selected;
-- (BOOL)isSelected;
 @end
-
-@implementation MUMessageBubbleView
+@implementation MUMessageBubbleView {
+    MUMessageCellConfiguration *_config; MUMessageLayout *_cachedLayout;
+    BOOL _hasConfiguration, _selected, _contextMenuActive, _flightHidden, _extractedForFlight;
+    CGFloat _cachedLayoutWidth, _replySwipeOffset; UIContentSizeCategory _cachedContentSizeCategory;
+    CGRect _selectionBubbleRect; NSUInteger _textRevealGen;
+    UIColor *_viewportOutgoingColor, *_appliedMsgColor; NSString *_appliedMsgText; UIFont *_appliedMsgFont;
+    int8_t _appliedGradientBucket, _appliedMsgRightSide;
+    __weak MUMessageBubbleTableViewCell *_cell; UIContextMenuInteraction *_contextMenuInteraction;
+    UIView *_timeSeparatorPillView, *_slidingClusterContainer, *_replyBlockBackground, *_replyBarView, *_textSpotMaskContainer;
+    UILabel *_timeSeparatorLabel, *_headingLabel, *_replyAuthorLabel, *_replyLabel, *_inlineTimestampLabel, *_metadataLabel;
+    UIImageView *_speakingBadgeView, *_textSpotMaskImageView, *_replySwipeIconView;
+    MUMessageBubbleBackgroundView *_bubbleBackground; UITextView *_messageLabel;
+    NSMutableArray<UIImageView *> *_imageViews; MURichLinkCardView *_linkCardView; MUInvisibleInkOverlayView *_invisibleInkView;
+}
 @synthesize hasConfiguration = _hasConfiguration;
 
 - (instancetype)initWithFrame:(CGRect)frame andTableViewCell:(MUMessageBubbleTableViewCell *)cell {
     if ((self = [super initWithFrame:frame])) {
-        self.opaque = NO;
-        _cell = cell;
-        _config = [MUMessageCellConfiguration new];
+        self.opaque = NO; _cell = cell; _config = [MUMessageCellConfiguration new]; _appliedGradientBucket = _appliedMsgRightSide = -1;
+        _timeSeparatorPillView = [UIView new]; MUStyleContinuousLayer(_timeSeparatorPillView, UIColor.tertiarySystemFillColor, 11.0, YES);
+        _timeSeparatorLabel = MUMakeLabel(1, NSTextAlignmentCenter, UIColor.secondaryLabelColor, NO);
+        _slidingClusterContainer = [UIView new]; _slidingClusterContainer.opaque = NO; _slidingClusterContainer.backgroundColor = UIColor.clearColor;
+        _replySwipeIconView = MUSymbolImageView(@"arrowshape.turn.up.left.circle.fill", 22, UIImageSymbolWeightMedium, UIColor.secondaryLabelColor, 0.0);
+        for (UIView *v in @[_timeSeparatorPillView, _timeSeparatorLabel, _slidingClusterContainer, _replySwipeIconView]) [self addSubview:v];
 
-        _timeSeparatorPillView = [UIView new];
-        _timeSeparatorPillView.backgroundColor = UIColor.tertiarySystemFillColor;
-        _timeSeparatorPillView.layer.cornerRadius = 11.0;
-        _timeSeparatorPillView.layer.cornerCurve = kCACornerCurveContinuous;
-        _timeSeparatorPillView.clipsToBounds = YES;
-        [self addSubview:_timeSeparatorPillView];
+        _headingLabel = MUMakeLabel(1, NSTextAlignmentNatural, nil, NO);
+        _speakingBadgeView = MUSymbolImageView(@"waveform", 11, UIImageSymbolWeightBold, UIColor.systemGreenColor, 0.0);
+        _bubbleBackground = [MUMessageBubbleBackgroundView new]; _bubbleBackground.opaque = NO; _bubbleBackground.userInteractionEnabled = NO;
+        _replyBlockBackground = [UIView new]; MUStyleContinuousLayer(_replyBlockBackground, nil, 7.0, YES); _replyBlockBackground.userInteractionEnabled = NO; _replyBlockBackground.hidden = YES;
+        _replyBarView = [UIView new]; _replyBarView.layer.cornerRadius = 1.5; _replyBarView.userInteractionEnabled = NO; _replyBarView.hidden = YES;
+        _replyAuthorLabel = MUMakeLabel(1, NSTextAlignmentNatural, nil, YES); _replyAuthorLabel.userInteractionEnabled = NO;
+        _replyLabel = MUMakeLabel(1, NSTextAlignmentNatural, nil, YES); _replyLabel.lineBreakMode = NSLineBreakByTruncatingTail; _replyLabel.userInteractionEnabled = NO;
 
-        _timeSeparatorLabel = [UILabel new];
-        _timeSeparatorLabel.textAlignment = NSTextAlignmentCenter;
-        _timeSeparatorLabel.textColor = UIColor.secondaryLabelColor;
-        [self addSubview:_timeSeparatorLabel];
-
-        _slidingClusterContainer = [UIView new];
-        _slidingClusterContainer.opaque = NO;
-        _slidingClusterContainer.backgroundColor = UIColor.clearColor;
-        [self addSubview:_slidingClusterContainer];
-
-        _headingLabel = [UILabel new];
-        _headingLabel.numberOfLines = 1;
-        [_slidingClusterContainer addSubview:_headingLabel];
-
-        UIImageSymbolConfiguration *waveCfg = [UIImageSymbolConfiguration configurationWithPointSize:11 weight:UIImageSymbolWeightBold];
-        _speakingBadgeView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform" withConfiguration:waveCfg]];
-        _speakingBadgeView.tintColor = UIColor.systemGreenColor;
-        _speakingBadgeView.alpha = 0.0;
-        [_slidingClusterContainer addSubview:_speakingBadgeView];
-
-        _bubbleBackground = [MUMessageBubbleBackgroundView new];
-        _bubbleBackground.opaque = NO;
-        _bubbleBackground.userInteractionEnabled = NO;
-        [_slidingClusterContainer addSubview:_bubbleBackground];
-
-        _replyBlockBackground = [UIView new];
-        _replyBlockBackground.layer.cornerRadius = 7.0;
-        _replyBlockBackground.layer.cornerCurve = kCACornerCurveContinuous;
-        _replyBlockBackground.clipsToBounds = YES;
-        _replyBlockBackground.userInteractionEnabled = NO;
-        _replyBlockBackground.hidden = YES;
-        [_slidingClusterContainer addSubview:_replyBlockBackground];
-
-        _replyBarView = [UIView new];
-        _replyBarView.layer.cornerRadius = 1.5;
-        _replyBarView.userInteractionEnabled = NO;
-        _replyBarView.hidden = YES;
-        [_slidingClusterContainer addSubview:_replyBarView];
-
-        _replyAuthorLabel = [UILabel new];
-        _replyAuthorLabel.numberOfLines = 1;
-        _replyAuthorLabel.userInteractionEnabled = NO;
-        _replyAuthorLabel.hidden = YES;
-        [_slidingClusterContainer addSubview:_replyAuthorLabel];
-
-        _replyLabel = [UILabel new];
-        _replyLabel.numberOfLines = 1;
-        _replyLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        _replyLabel.userInteractionEnabled = NO;
-        _replyLabel.hidden = YES;
-        [_slidingClusterContainer addSubview:_replyLabel];
-
-        _messageLabel = [UITextView new];
-        _messageLabel.backgroundColor = UIColor.clearColor;
-        _messageLabel.editable = NO;
-        _messageLabel.selectable = YES;
-        _messageLabel.scrollEnabled = NO;
-        _messageLabel.textContainerInset = UIEdgeInsetsZero;
-        _messageLabel.textContainer.lineFragmentPadding = 0;
+        _messageLabel = [UITextView new]; _messageLabel.backgroundColor = UIColor.clearColor;
+        _messageLabel.editable = NO; _messageLabel.selectable = YES; _messageLabel.scrollEnabled = NO;
+        _messageLabel.textContainerInset = UIEdgeInsetsZero; _messageLabel.textContainer.lineFragmentPadding = 0.0;
         _messageLabel.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-        _messageLabel.dataDetectorTypes = UIDataDetectorTypeLink;
-        _messageLabel.delegate = self;
-        _messageLabel.adjustsFontForContentSizeCategory = YES;
-        [_slidingClusterContainer addSubview:_messageLabel];
+        _messageLabel.dataDetectorTypes = UIDataDetectorTypeLink; _messageLabel.delegate = self; _messageLabel.adjustsFontForContentSizeCategory = YES;
 
-        _inlineTimestampLabel = [UILabel new];
-        _inlineTimestampLabel.numberOfLines = 1;
-        _inlineTimestampLabel.textAlignment = NSTextAlignmentCenter;
-        _inlineTimestampLabel.userInteractionEnabled = NO;
-        _inlineTimestampLabel.layer.cornerCurve = kCACornerCurveContinuous;
-        _inlineTimestampLabel.clipsToBounds = YES;
-        [_slidingClusterContainer addSubview:_inlineTimestampLabel];
-
-        _imageViews = [NSMutableArray array];
-
-        _metadataLabel = [UILabel new];
-        _metadataLabel.numberOfLines = 1;
-        [_slidingClusterContainer addSubview:_metadataLabel];
-
-        UIImageSymbolConfiguration *repCfg = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
-        _replySwipeIconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrowshape.turn.up.left.circle.fill" withConfiguration:repCfg]];
-        _replySwipeIconView.tintColor = UIColor.secondaryLabelColor;
-        _replySwipeIconView.alpha = 0.0;
-        [self addSubview:_replySwipeIconView];
+        _inlineTimestampLabel = MUMakeLabel(1, NSTextAlignmentCenter, nil, NO); _inlineTimestampLabel.userInteractionEnabled = NO;
+        MUStyleContinuousLayer(_inlineTimestampLabel, nil, 0.0, YES);
+        _imageViews = [NSMutableArray array]; _metadataLabel = MUMakeLabel(1, NSTextAlignmentNatural, UIColor.linkColor, NO);
+        for (UIView *v in @[_headingLabel, _speakingBadgeView, _bubbleBackground, _replyBlockBackground, _replyBarView, _replyAuthorLabel, _replyLabel, _messageLabel, _inlineTimestampLabel, _metadataLabel]) [_slidingClusterContainer addSubview:v];
 
         _contextMenuInteraction = [[UIContextMenuInteraction alloc] initWithDelegate:self];
-        [_slidingClusterContainer addInteraction:_contextMenuInteraction];
-
-        self.isAccessibilityElement = YES;
-        [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class], [UITraitPreferredContentSizeCategory class], [UITraitAccessibilityContrast class]]
-                            withHandler:^(__kindof MUMessageBubbleView *view, UITraitCollection *previousTraits) {
-            [view setNeedsLayout];
+        [_slidingClusterContainer addInteraction:_contextMenuInteraction]; self.isAccessibilityElement = YES;
+        [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class, UITraitAccessibilityContrast.class] withHandler:^(__kindof MUMessageBubbleView *v, UITraitCollection *p) {
+            v->_appliedGradientBucket = -1; v->_viewportOutgoingColor = nil; [v setNeedsLayout];
         }];
     }
     return self;
 }
-
-- (UIColor *)incomingBubbleColor {
-    if (UIAccessibilityDarkerSystemColorsEnabled()) {
-        return UIColor.secondarySystemFillColor;
-    }
-    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-        if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) {
-            return [UIColor colorWithRed:0.152 green:0.152 blue:0.165 alpha:1.0];
-        }
-        return [UIColor colorWithRed:0.914 green:0.914 blue:0.924 alpha:1.0];
-    }];
-}
-
 - (UIColor *)resolvedBubbleColor {
-    if (_config.rightSide) {
-        return _viewportOutgoingColor ?: [MUMessageBubbleTableViewCell outgoingBubbleColorAtViewportProgress:0.65 traitCollection:self.traitCollection];
-    }
-    return [self incomingBubbleColor];
+    if (_config.rightSide) return _viewportOutgoingColor ?: MUOutgoingGradientColorForStep(self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, 21);
+    if (UIAccessibilityDarkerSystemColorsEnabled()) return UIColor.secondarySystemFillColor;
+    static UIColor *sIn; static dispatch_once_t o;
+    dispatch_once(&o, ^{ sIn = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) { return tc.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithRed:0.152 green:0.152 blue:0.165 alpha:1.0] : [UIColor colorWithRed:0.914 green:0.914 blue:0.924 alpha:1.0]; }]; });
+    return sIn;
 }
-
 - (void)applyConfiguration:(MUMessageCellConfiguration *)config animateTailMorph:(BOOL)animateTail {
     if (!config) {
-        _hasConfiguration = NO;
-        _config = [MUMessageCellConfiguration new];
-        _cachedLayout = nil;
-        _selectionBubbleRect = CGRectZero;
+        _hasConfiguration = NO; _config = [MUMessageCellConfiguration new]; _cachedLayout = nil;
+        _appliedGradientBucket = -1; _viewportOutgoingColor = nil; _selectionBubbleRect = CGRectZero;
         if (_invisibleInkView) [_invisibleInkView setConcealedState:NO];
-        _slidingClusterContainer.hidden = YES;
-        _timeSeparatorPillView.hidden = YES;
-        _timeSeparatorLabel.hidden = YES;
-        _replySwipeIconView.hidden = YES;
-        self.isAccessibilityElement = NO;
-        self.userInteractionEnabled = NO;
-        return;
+        _slidingClusterContainer.hidden = _timeSeparatorPillView.hidden = _timeSeparatorLabel.hidden = _replySwipeIconView.hidden = _bubbleBackground.hidden = YES;
+        self.isAccessibilityElement = self.userInteractionEnabled = NO; return;
     }
-    BOOL wasGroupedBottom = _hasConfiguration && _config.hasLowerClusterNeighbor;
-    _hasConfiguration = YES;
-    _config = config;
-    _cachedLayout = nil;
-    _slidingClusterContainer.hidden = NO;
-    _replySwipeIconView.hidden = NO;
-    self.isAccessibilityElement = YES;
-    self.userInteractionEnabled = YES;
-    [self syncImageViews];
-    [self syncLinkCard];
-    [self syncInvisibleInk];
-    [self setSenderIsSpeaking:_config.senderIsSpeaking animated:NO];
-    [self setNeedsLayout];
-    if (animateTail && wasGroupedBottom != _config.hasLowerClusterNeighbor) {
+    BOOL wasGB = _hasConfiguration && _config.hasLowerClusterNeighbor;
+    _hasConfiguration = YES; _config = config; _appliedGradientBucket = -1; _viewportOutgoingColor = nil;
+    MUMessageLayout *pre = [config.precomputedLayout isKindOfClass:MUMessageLayout.class] ? (MUMessageLayout *)config.precomputedLayout : nil;
+    _cachedLayout = pre; _cachedLayoutWidth = pre ? pre.measuredWidth : 0.0; _cachedContentSizeCategory = pre.measuredCategory;
+    _bubbleBackground.hidden = pre ? (CGRectIsEmpty(pre.textBubbleRect) || pre.jumboEmojiCount > 0) : NO;
+    _slidingClusterContainer.hidden = _replySwipeIconView.hidden = NO; self.isAccessibilityElement = self.userInteractionEnabled = YES;
+    [self syncImageViews]; [self syncLinkCard]; [self syncInvisibleInk];
+    [self setSenderIsSpeaking:_config.senderIsSpeaking animated:NO]; [self setNeedsLayout];
+    if (animateTail && wasGB != _config.hasLowerClusterNeighbor) {
         [self layoutIfNeeded];
-        [_bubbleBackground setFillColor:[self resolvedBubbleColor]
-                              rightSide:_config.rightSide
-                             groupedTop:_config.hasUpperClusterNeighbor
-                          groupedBottom:_config.hasLowerClusterNeighbor
-                           animateMorph:YES];
+        [_bubbleBackground setFillColor:[self resolvedBubbleColor] rightSide:_config.rightSide groupedTop:_config.hasUpperClusterNeighbor groupedBottom:_config.hasLowerClusterNeighbor animateMorph:YES];
     }
 }
-
 - (void)syncImageViews {
     NSUInteger count = _config.imageSizes ? _config.imageSizes.count : _config.images.count;
-    while (_imageViews.count > count) {
-        [_imageViews.lastObject removeFromSuperview];
-        [_imageViews removeLastObject];
-    }
+    while (_imageViews.count > count) { [_imageViews.lastObject removeFromSuperview]; [_imageViews removeLastObject]; }
     while (_imageViews.count < count) {
-        UIImageView *view = [UIImageView new];
-        view.contentMode = UIViewContentModeScaleAspectFill;
-        view.clipsToBounds = YES;
-        view.layer.cornerRadius = 16.0;
-        view.layer.cornerCurve = kCACornerCurveContinuous;
-        view.layer.borderWidth = 0.5;
-        view.layer.borderColor = UIColor.separatorColor.CGColor;
-        [_slidingClusterContainer addSubview:view];
-        [_imageViews addObject:view];
+        UIImageView *v = [UIImageView new]; v.contentMode = UIViewContentModeScaleAspectFill;
+        MUStyleContinuousLayer(v, nil, 16.0, YES); v.layer.borderWidth = 0.5; v.layer.borderColor = UIColor.separatorColor.CGColor;
+        [_slidingClusterContainer addSubview:v]; [_imageViews addObject:v];
     }
     for (NSUInteger i = 0; i < count; i++) {
-        UIImageView *view = _imageViews[i];
-        UIImage *image = i < _config.images.count ? _config.images[i] : nil;
-        if (view.image != image) view.image = image;
-        view.backgroundColor = image ? UIColor.clearColor : UIColor.tertiarySystemFillColor;
+        UIImageView *v = _imageViews[i]; UIImage *img = i < _config.images.count ? _config.images[i] : nil;
+        if (v.image != img) v.image = img; v.backgroundColor = img ? UIColor.clearColor : UIColor.tertiarySystemFillColor;
     }
 }
-
 - (void)syncLinkCard {
     if (_config.primaryLinkURL) {
-        if (!_linkCardView) {
-            _linkCardView = [MURichLinkCardView new];
-            [_linkCardView addTarget:self action:@selector(linkCardTapped:) forControlEvents:UIControlEventTouchUpInside];
-            [_slidingClusterContainer addSubview:_linkCardView];
-        }
-        _linkCardView.hidden = NO;
-        [_linkCardView configureWithURL:_config.primaryLinkURL];
-    } else if (_linkCardView) {
-        _linkCardView.hidden = YES;
-    }
+        if (!_linkCardView) { _linkCardView = [MURichLinkCardView new]; [_linkCardView addTarget:self action:@selector(linkCardTapped:) forControlEvents:UIControlEventTouchUpInside]; [_slidingClusterContainer addSubview:_linkCardView]; }
+        _linkCardView.hidden = NO; [_linkCardView configureWithURL:_config.primaryLinkURL];
+    } else if (_linkCardView) _linkCardView.hidden = YES;
 }
-
 - (void)syncInvisibleInk {
-    BOOL isInvisibleInk = [_config.effectIdentifier isEqualToString:@"invisible_ink"];
-    _textRevealGen++;
-    [_textSpotMaskImageView.layer removeAllAnimations];
-    _messageLabel.maskView = nil;
-    if (isInvisibleInk) {
+    BOOL isInk = [_config.effectIdentifier isEqualToString:@"invisible_ink"];
+    _textRevealGen++; [_textSpotMaskImageView.layer removeAllAnimations]; _messageLabel.maskView = nil;
+    if (isInk) {
         if (!_invisibleInkView) {
-            _invisibleInkView = [MUInvisibleInkOverlayView new];
-            __weak MUMessageBubbleView *weakSelf = self;
+            _invisibleInkView = [MUInvisibleInkOverlayView new]; __weak MUMessageBubbleView *ws = self;
             _invisibleInkView.onDidReveal = ^{
-                MUMessageBubbleView *strong = weakSelf;
-                if (!strong) return;
-                strong->_config.invisibleInkRevealed = YES;
-                strong->_messageLabel.selectable = YES;
-                [strong setNeedsLayout];
-                id<MUMessageBubbleTableViewCellDelegate> del = [strong->_cell delegate];
-                if ([del respondsToSelector:@selector(messageBubbleTableViewCellDidRevealInvisibleInk:)]) {
-                    [del messageBubbleTableViewCellDidRevealInvisibleInk:strong->_cell];
-                }
+                MUMessageBubbleView *s = ws; if (!s) return;
+                s->_config.invisibleInkRevealed = YES; s->_messageLabel.selectable = YES; [s setNeedsLayout];
+                id<MUMessageBubbleTableViewCellDelegate> d = s->_cell.delegate;
+                if ([d respondsToSelector:@selector(messageBubbleTableViewCellDidRevealInvisibleInk:)]) [d messageBubbleTableViewCellDidRevealInvisibleInk:s->_cell];
             };
-            _invisibleInkView.onBeginSpotReveal = ^(UIImage *textMaskImage, CGPoint positionInOverlay, CGSize emitterSize, CGFloat targetScale, CFTimeInterval spotDuration) {
-                MUMessageBubbleView *strong = weakSelf;
-                if (!strong) return;
-                [strong startTelegramTextSpotRevealWithMaskImage:textMaskImage
-                                               positionInOverlay:positionInOverlay
-                                                     emitterSize:emitterSize
-                                                     targetScale:targetScale
-                                                    spotDuration:spotDuration];
-            };
+            _invisibleInkView.onBeginSpotReveal = ^(UIImage *m, CGPoint p, CGSize sz, CGFloat sc, CFTimeInterval d) { [ws startTelegramTextSpotRevealWithMaskImage:m positionInOverlay:p emitterSize:sz targetScale:sc spotDuration:d]; };
             [_slidingClusterContainer addSubview:_invisibleInkView];
         }
-        [_slidingClusterContainer bringSubviewToFront:_invisibleInkView];
-        [_slidingClusterContainer bringSubviewToFront:_inlineTimestampLabel];
-        BOOL concealed = !_config.invisibleInkRevealed;
-        [_invisibleInkView setConcealedState:concealed];
-        _messageLabel.alpha = concealed ? 0.0 : 1.0;
-        _messageLabel.selectable = !concealed;
-        for (UIImageView *iv in _imageViews) iv.alpha = _selected ? 0.78 : 1.0;
+        [_slidingClusterContainer bringSubviewToFront:_invisibleInkView]; [_slidingClusterContainer bringSubviewToFront:_inlineTimestampLabel];
+        BOOL concealed = !_config.invisibleInkRevealed; [_invisibleInkView setConcealedState:concealed];
+        _messageLabel.alpha = concealed ? 0.0 : 1.0; _messageLabel.selectable = !concealed;
     } else {
-        if (_invisibleInkView) {
-            [_invisibleInkView setConcealedState:NO];
-        }
-        _messageLabel.alpha = 1.0;
-        _messageLabel.selectable = YES;
-        for (UIImageView *iv in _imageViews) iv.alpha = _selected ? 0.78 : 1.0;
+        if (_invisibleInkView) [_invisibleInkView setConcealedState:NO];
+        _messageLabel.alpha = 1.0; _messageLabel.selectable = YES;
     }
+    CGFloat a = _selected ? 0.78 : 1.0; for (UIImageView *iv in _imageViews) iv.alpha = a;
 }
-
-// Direct 120Hz port of Telegram-iOS InvisibleInkDustNode.swift lines 209-231 textSpotNode reveal
-// (invoked right as the 0.10s fingerAttractor vortex finishes)
-- (void)startTelegramTextSpotRevealWithMaskImage:(UIImage *)textMaskImage
-                               positionInOverlay:(CGPoint)positionInOverlay
-                                     emitterSize:(CGSize)emitterSize
-                                     targetScale:(CGFloat)targetScale
-                                    spotDuration:(CFTimeInterval)spotDuration {
-    NSUInteger gen = ++_textRevealGen;
-    _messageLabel.alpha = 1.0;
-    if (!textMaskImage || spotDuration <= 0.01 || CGRectIsEmpty(_messageLabel.bounds)) {
-        _messageLabel.maskView = nil;
-        return;
-    }
-
+- (void)startTelegramTextSpotRevealWithMaskImage:(UIImage *)mask positionInOverlay:(CGPoint)pos emitterSize:(CGSize)sz targetScale:(CGFloat)scale spotDuration:(CFTimeInterval)dur {
+    NSUInteger gen = ++_textRevealGen; _messageLabel.alpha = 1.0;
+    if (!mask || dur <= 0.01 || CGRectIsEmpty(_messageLabel.bounds)) { _messageLabel.maskView = nil; return; }
     if (!_textSpotMaskContainer) {
-        _textSpotMaskContainer = [UIView new];
-        _textSpotMaskContainer.userInteractionEnabled = NO;
-        _textSpotMaskImageView = [UIImageView new];
-        _textSpotMaskImageView.contentMode = UIViewContentModeScaleToFill;
+        _textSpotMaskContainer = [UIView new]; _textSpotMaskContainer.userInteractionEnabled = NO;
+        _textSpotMaskImageView = [UIImageView new]; _textSpotMaskImageView.contentMode = UIViewContentModeScaleToFill;
         [_textSpotMaskContainer addSubview:_textSpotMaskImageView];
     }
-
-    CGPoint ptInCluster = [_invisibleInkView convertPoint:positionInOverlay toView:_slidingClusterContainer];
-    CGPoint ptInText = [_slidingClusterContainer convertPoint:ptInCluster toView:_messageLabel];
-
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _textSpotMaskContainer.frame = _messageLabel.bounds;
-    _textSpotMaskImageView.image = textMaskImage;
-    _textSpotMaskImageView.alpha = 1.0;
-    _textSpotMaskImageView.layer.anchorPoint = CGPointMake(positionInOverlay.x / MAX(1.0, emitterSize.width),
-                                                           positionInOverlay.y / MAX(1.0, emitterSize.height));
-    _textSpotMaskImageView.bounds = CGRectMake(0.0, 0.0, emitterSize.width * 3.0, emitterSize.height * 3.0);
-    _textSpotMaskImageView.layer.position = ptInText;
-    _messageLabel.maskView = _textSpotMaskContainer;
-    [CATransaction commit];
-
-    CABasicAnimation *alphaAnim = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    alphaAnim.fromValue = @(0.0f);
-    alphaAnim.toValue = @(1.0f);
-    alphaAnim.duration = 0.15;
-    MUConfigureProMotionAnimation(alphaAnim);
-    [_textSpotMaskImageView.layer addAnimation:alphaAnim forKey:@"tgTextSpotFade"];
-
-    CABasicAnimation *scaleAnim = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    scaleAnim.fromValue = @(0.3333);
-    scaleAnim.toValue = @(targetScale);
-    scaleAnim.duration = spotDuration;
-    scaleAnim.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    scaleAnim.removedOnCompletion = NO;
-    scaleAnim.fillMode = kCAFillModeForwards;
-    MUConfigureProMotionAnimation(scaleAnim);
-    [_textSpotMaskImageView.layer addAnimation:scaleAnim forKey:@"tgTextSpotScale"];
-
-    __weak MUMessageBubbleView *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(spotDuration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        MUMessageBubbleView *s2 = weakSelf;
-        if (!s2 || s2->_textRevealGen != gen) return;
-        s2->_messageLabel.maskView = nil;
-        [s2->_textSpotMaskImageView.layer removeAllAnimations];
-    });
+    CGPoint pt = [_slidingClusterContainer convertPoint:[_invisibleInkView convertPoint:pos toView:_slidingClusterContainer] toView:_messageLabel];
+    MUStartRadialSpotMask(_messageLabel, _textSpotMaskContainer, _textSpotMaskImageView, mask, sz, pos, pt, scale, dur, @"tgTextSpotScale", _textSpotMaskImageView, @"tgTextSpotFade", 0.0f, 1.0f);
+    __weak MUMessageBubbleView *ws = self;
+    MUAfter(dur, ^{ MUMessageBubbleView *s = ws; if (s && s->_textRevealGen == gen) { s->_messageLabel.maskView = nil; [s->_textSpotMaskImageView.layer removeAllAnimations]; } });
 }
-
 - (void)linkCardTapped:(id)sender {
-    if (!_config.primaryLinkURL) return;
-    id<MUMessageBubbleTableViewCellDelegate> del = [_cell delegate];
-    if ([del respondsToSelector:@selector(messageBubbleTableViewCell:requestedOpenURL:)]) {
-        [del messageBubbleTableViewCell:_cell requestedOpenURL:_config.primaryLinkURL];
-    }
+    if (_config.primaryLinkURL && [_cell.delegate respondsToSelector:@selector(messageBubbleTableViewCell:requestedOpenURL:)]) [_cell.delegate messageBubbleTableViewCell:_cell requestedOpenURL:_config.primaryLinkURL];
 }
-
 - (void)setSenderIsSpeaking:(BOOL)speaking animated:(BOOL)animated {
     _config.senderIsSpeaking = speaking;
-    void (^changes)(void) = ^{
-        self->_speakingBadgeView.alpha = (speaking && self->_config.heading.length > 0 && !self->_config.rightSide) ? 1.0 : 0.0;
-    };
-    if (animated && !UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:0.20 animations:changes];
-    } else {
-        changes();
-    }
-    if (speaking && !UIAccessibilityIsReduceMotionEnabled()) {
-        [_speakingBadgeView addSymbolEffect:[NSSymbolVariableColorEffect effect] options:[NSSymbolEffectOptions optionsWithRepeating] animated:YES];
-    } else {
-        [_speakingBadgeView removeAllSymbolEffectsWithOptions:[NSSymbolEffectOptions optionsWithNonRepeating] animated:NO];
-    }
+    dispatch_block_t ch = ^{ self->_speakingBadgeView.alpha = (speaking && self->_config.heading.length > 0 && !self->_config.rightSide) ? 1.0 : 0.0; };
+    if (animated && !UIAccessibilityIsReduceMotionEnabled()) [UIView animateWithDuration:0.20 animations:ch]; else ch();
+    if (speaking && !UIAccessibilityIsReduceMotionEnabled()) [_speakingBadgeView addSymbolEffect:[NSSymbolVariableColorEffect effect] options:[NSSymbolEffectOptions optionsWithRepeating] animated:YES];
+    else [_speakingBadgeView removeAllSymbolEffectsWithOptions:[NSSymbolEffectOptions optionsWithNonRepeating] animated:NO];
 }
-
-- (void)setReplySwipeOffset:(CGFloat)offset {
-    if (fabs(_replySwipeOffset - offset) < 0.2) return;
-    _replySwipeOffset = MAX(0.0, offset);
-    [self updateInteractiveTransforms];
-}
-
+- (void)setReplySwipeOffset:(CGFloat)offset { if (fabs(_replySwipeOffset - offset) >= 0.2) { _replySwipeOffset = MAX(0.0, offset); [self updateInteractiveTransforms]; } }
 - (void)updateInteractiveTransforms {
     if (_extractedForFlight) return;
-    _slidingClusterContainer.transform = CGAffineTransformMakeTranslation(_replySwipeOffset, 0);
-
-    CGFloat repProgress = MIN(1.0, _replySwipeOffset / 44.0);
-    _replySwipeIconView.alpha = repProgress;
-    CGFloat scale = 0.55 + 0.45 * repProgress;
-    _replySwipeIconView.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale),
-                                                            CGAffineTransformMakeTranslation(MIN(28.0, _replySwipeOffset * 0.48), 0));
-    _replySwipeIconView.tintColor = repProgress >= 1.0 ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
+    _slidingClusterContainer.transform = CGAffineTransformMakeTranslation(_replySwipeOffset, 0.0);
+    CGFloat p = MIN(1.0, _replySwipeOffset / 44.0), s = 0.55 + 0.45 * p;
+    _replySwipeIconView.alpha = p;
+    _replySwipeIconView.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(s, s), CGAffineTransformMakeTranslation(MIN(28.0, _replySwipeOffset * 0.48), 0.0));
+    _replySwipeIconView.tintColor = p >= 1.0 ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
 }
-
-- (void)setViewportOutgoingColor:(UIColor *)color {
-    if (color && [_viewportOutgoingColor isEqual:color]) return;
-    _viewportOutgoingColor = color;
-    if (_config.rightSide && !_bubbleBackground.hidden) {
-        [_bubbleBackground setFillColor:[self resolvedBubbleColor]
-                              rightSide:YES
-                             groupedTop:_config.hasUpperClusterNeighbor
-                          groupedBottom:_config.hasLowerClusterNeighbor
-                           animateMorph:NO];
-    }
+- (void)updateViewportGradientInScrollView:(UIScrollView *)sv {
+    if (!_config.rightSide || _bubbleBackground.hidden || !sv || CGRectIsEmpty(sv.bounds)) return;
+    CGRect r = [self convertRect:self.bounds toView:sv];
+    CGFloat top = sv.contentOffset.y + sv.adjustedContentInset.top, visH = MAX(1.0, sv.bounds.size.height - sv.adjustedContentInset.top - sv.adjustedContentInset.bottom);
+    NSInteger step = (NSInteger)lrint(MIN(1.0, MAX(0.0, (CGRectGetMidY(r) - top) / visH)) * 32.0);
+    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    int8_t bucket = (int8_t)((dark ? 64 : 0) | step);
+    if (bucket == _appliedGradientBucket) return;
+    _appliedGradientBucket = bucket;
+    UIColor *color = MUOutgoingGradientColorForStep(dark, step); _viewportOutgoingColor = color;
+    [_bubbleBackground setFillColor:color rightSide:YES groupedTop:_config.hasUpperClusterNeighbor groupedBottom:_config.hasLowerClusterNeighbor animateMorph:NO];
 }
-
 - (void)setFlightContentHidden:(BOOL)hidden {
-    _flightHidden = hidden;
-    if (_extractedForFlight) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _slidingClusterContainer.alpha = hidden ? 0.0 : 1.0;
-    if (hidden) {
-        _timeSeparatorPillView.alpha = 0.0;
-        _timeSeparatorLabel.alpha = 0.0;
-    } else {
-        _timeSeparatorPillView.alpha = 1.0;
-        _timeSeparatorLabel.alpha = 1.0;
-    }
-    [CATransaction commit];
-    if (hidden && !_timeSeparatorPillView.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:0.26 delay:0.04 options:UIViewAnimationOptionCurveEaseOut animations:^{
-            self->_timeSeparatorPillView.alpha = 1.0;
-            self->_timeSeparatorLabel.alpha = 1.0;
-        } completion:nil];
-    }
+    _flightHidden = hidden; if (_extractedForFlight) return;
+    MUDisableActions(^{ self->_slidingClusterContainer.alpha = self->_timeSeparatorPillView.alpha = self->_timeSeparatorLabel.alpha = hidden ? 0.0 : 1.0; });
+    if (hidden && !_timeSeparatorPillView.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled())
+        [UIView animateWithDuration:0.26 delay:0.04 options:UIViewAnimationOptionCurveEaseOut animations:^{ self->_timeSeparatorPillView.alpha = self->_timeSeparatorLabel.alpha = 1.0; } completion:nil];
 }
-
 - (BOOL)isFlightContentHidden { return _flightHidden || _extractedForFlight; }
+- (BOOL)isInvisibleInkRevealed { return ![_config.effectIdentifier isEqualToString:@"invisible_ink"] || (_invisibleInkView ? _invisibleInkView.isRevealed : _config.invisibleInkRevealed); }
+- (void)revealInvisibleInkAtPoint:(CGPoint)pt animated:(BOOL)a { if (_invisibleInkView && !_invisibleInkView.isRevealed) [_invisibleInkView revealFromPoint:[self convertPoint:pt toView:_invisibleInkView] animated:a]; }
 
-- (BOOL)isInvisibleInkRevealed {
-    if (![_config.effectIdentifier isEqualToString:@"invisible_ink"]) return YES;
-    return _invisibleInkView ? _invisibleInkView.isRevealed : _config.invisibleInkRevealed;
-}
-
-- (void)revealInvisibleInkAtPoint:(CGPoint)pointInView animated:(BOOL)animated {
-    if (!_invisibleInkView || _invisibleInkView.isRevealed) return;
-    CGPoint ptInOverlay = [self convertPoint:pointInView toView:_invisibleInkView];
-    [_invisibleInkView revealFromPoint:ptInOverlay animated:animated];
-}
-
-- (void)playBubbleEffect:(NSString *)effectIdentifier {
-    if (!effectIdentifier.length || UIAccessibilityIsReduceMotionEnabled()) return;
-    if ([effectIdentifier isEqualToString:@"slam"]) {
-        CGRect br = _selectionBubbleRect;
-        CGPoint bubbleCenter = CGPointMake(CGRectGetMidX(br), CGRectGetMidY(br));
-        CGPoint containerCenter = CGPointMake(self.bounds.size.width * 0.5, self.bounds.size.height * 0.5);
-        CGFloat dx = bubbleCenter.x - containerCenter.x;
-        CGFloat dy = bubbleCenter.y - containerCenter.y;
-
-        NSArray<NSNumber *> *scales = @[@1.52, @0.92, @1.05, @0.99, @1.0];
-        NSArray<NSNumber *> *times = @[@0.0, @0.38, @0.62, @0.82, @1.0];
-        NSArray<CAMediaTimingFunction *> *funcs = @[
-            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn],
-            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
-            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-            [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]
-        ];
-
-        CAKeyframeAnimation *slamScale = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-        slamScale.values = scales;
-        slamScale.keyTimes = times;
-        slamScale.duration = 0.48;
-        slamScale.timingFunctions = funcs;
-        MUConfigureProMotionAnimation(slamScale);
-
-        // Compensate container center so the 1.52x slam scales symmetrically around the bubble itself (never clipping off-screen!)
-        NSMutableArray<NSValue *> *posOffsets = [NSMutableArray arrayWithCapacity:scales.count];
-        for (NSNumber *sNum in scales) {
-            CGFloat s = sNum.doubleValue;
-            [posOffsets addObject:[NSValue valueWithCGPoint:CGPointMake(dx * (1.0 - s), dy * (1.0 - s))]];
-        }
-        CAKeyframeAnimation *slamPos = [CAKeyframeAnimation animationWithKeyPath:@"position"];
-        slamPos.additive = YES;
-        slamPos.values = posOffsets;
-        slamPos.keyTimes = times;
-        slamPos.duration = 0.48;
-        slamPos.timingFunctions = funcs;
-        MUConfigureProMotionAnimation(slamPos);
-
-        CAKeyframeAnimation *slamRot = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
-        slamRot.values = @[@(_config.rightSide ? -0.06 : 0.06), @(0.02), @(-0.008), @0.0];
-        slamRot.keyTimes = @[@0.0, @0.38, @0.68, @1.0];
-        slamRot.duration = 0.48;
-        MUConfigureProMotionAnimation(slamRot);
-
-        [_slidingClusterContainer.layer addAnimation:slamScale forKey:@"mumbleSlamScale"];
-        [_slidingClusterContainer.layer addAnimation:slamPos forKey:@"mumbleSlamPos"];
-        [_slidingClusterContainer.layer addAnimation:slamRot forKey:@"mumbleSlamRot"];
-
-        // 120Hz Shockwave dust ring around bubble
-        CAShapeLayer *ring = [CAShapeLayer layer];
-        CGFloat d = MAX(br.size.width, br.size.height);
-        CGRect ringBounds = CGRectMake(0, 0, d, d);
-        ring.bounds = ringBounds;
-        ring.position = bubbleCenter;
-        ring.path = [UIBezierPath bezierPathWithOvalInRect:ringBounds].CGPath;
-        ring.fillColor = UIColor.clearColor.CGColor;
-        ring.strokeColor = [UIColor.systemBlueColor colorWithAlphaComponent:0.38].CGColor;
-        ring.lineWidth = 3.0;
+- (void)playBubbleEffect:(NSString *)effectID {
+    if (!effectID.length || UIAccessibilityIsReduceMotionEnabled()) return;
+    if ([effectID isEqualToString:@"slam"]) {
+        CGRect br = _selectionBubbleRect; CGPoint bc = CGPointMake(CGRectGetMidX(br), CGRectGetMidY(br));
+        CGFloat dx = bc.x - self.bounds.size.width * 0.5, dy = bc.y - self.bounds.size.height * 0.5;
+        NSArray<NSNumber *> *scales = @[@1.52, @0.92, @1.05, @0.99, @1.0], *times = @[@0.0, @0.38, @0.62, @0.82, @1.0];
+        NSArray *funcs = @[[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn], [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+                           [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut], [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+        NSMutableArray<NSValue *> *pos = [NSMutableArray arrayWithCapacity:scales.count];
+        for (NSNumber *s in scales) [pos addObject:[NSValue valueWithCGPoint:CGPointMake(dx * (1.0 - s.doubleValue), dy * (1.0 - s.doubleValue))]];
+        [_slidingClusterContainer.layer addAnimation:MUMakeKeyframe(@"transform.scale", scales, times, 0.48, funcs, NO) forKey:@"mumbleSlamScale"];
+        [_slidingClusterContainer.layer addAnimation:MUMakeKeyframe(@"position", pos, times, 0.48, funcs, YES) forKey:@"mumbleSlamPos"];
+        [_slidingClusterContainer.layer addAnimation:MUMakeKeyframe(@"transform.rotation.z", @[@(_config.rightSide ? -0.06 : 0.06), @0.02, @(-0.008), @0.0], @[@0.0, @0.38, @0.68, @1.0], 0.48, nil, NO) forKey:@"mumbleSlamRot"];
+        CAShapeLayer *ring = [CAShapeLayer layer]; CGFloat d = MAX(br.size.width, br.size.height); CGRect rb = CGRectMake(0, 0, d, d);
+        ring.bounds = rb; ring.position = bc; ring.path = [UIBezierPath bezierPathWithOvalInRect:rb].CGPath;
+        ring.fillColor = UIColor.clearColor.CGColor; ring.strokeColor = [UIColor.systemBlueColor colorWithAlphaComponent:0.38].CGColor; ring.lineWidth = 3.0;
         [self.layer insertSublayer:ring below:_slidingClusterContainer.layer];
-
-        CABasicAnimation *expand = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        expand.fromValue = @0.5;
-        expand.toValue = @1.68;
-        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fade.fromValue = @0.85;
-        fade.toValue = @0.0;
-        CAAnimationGroup *grp = [CAAnimationGroup animation];
-        grp.animations = @[expand, fade];
-        grp.duration = 0.44;
-        grp.beginTime = [ring convertTime:CACurrentMediaTime() fromLayer:nil] + 0.14;
-        grp.removedOnCompletion = NO;
-        grp.fillMode = kCAFillModeForwards;
-        MUConfigureProMotionAnimation(grp);
-        [ring addAnimation:grp forKey:@"ring"];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [ring removeFromSuperlayer];
-        });
-    } else if ([effectIdentifier isEqualToString:@"gentle"]) {
-        CASpringAnimation *msgScale = MUTelegramCellSpringAnimation(@"transform.scale", 1.0, 180.0, 24.0, 0.82);
-        msgScale.fromValue = @(0.58);
-        msgScale.toValue = @(1.0);
-        [_messageLabel.layer addAnimation:msgScale forKey:@"tgGentleMsgScale"];
-
-        CABasicAnimation *msgAlpha = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        msgAlpha.fromValue = @(0.30);
-        msgAlpha.toValue = @(1.0);
-        msgAlpha.duration = 0.48;
-        MUConfigureProMotionAnimation(msgAlpha);
-        [_messageLabel.layer addAnimation:msgAlpha forKey:@"tgGentleMsgAlpha"];
-
-        if (!_bubbleBackground.hidden) {
-            CASpringAnimation *bgScale = MUTelegramCellSpringAnimation(@"transform.scale", 1.0, 200.0, 25.0, 0.76);
-            bgScale.fromValue = @(0.84);
-            bgScale.toValue = @(1.0);
-            [_bubbleBackground.layer addAnimation:bgScale forKey:@"tgGentleBgScale"];
-        }
+        CABasicAnimation *exp = [CABasicAnimation animationWithKeyPath:@"transform.scale"]; exp.fromValue = @0.5; exp.toValue = @1.68;
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"]; fade.fromValue = @0.85; fade.toValue = @0.0;
+        CAAnimationGroup *grp = [CAAnimationGroup animation]; grp.animations = @[exp, fade]; grp.duration = 0.44;
+        grp.beginTime = [ring convertTime:CACurrentMediaTime() fromLayer:nil] + 0.14; grp.removedOnCompletion = NO; grp.fillMode = kCAFillModeForwards;
+        MUConfigureProMotion(grp); [ring addAnimation:grp forKey:@"ring"]; MUAfter(0.65, ^{ [ring removeFromSuperlayer]; });
+    } else if ([effectID isEqualToString:@"gentle"]) {
+        MUAddCellSpring(_messageLabel.layer, @"tgGentleMsgScale", @"transform.scale", @0.58, @1.0, 180.0, 24.0, 0.82);
+        MUAddBasicAnim(_messageLabel.layer, @"tgGentleMsgAlpha", @"opacity", @0.30f, @1.0f, 0.48, nil, NO, nil);
+        if (!_bubbleBackground.hidden) MUAddCellSpring(_bubbleBackground.layer, @"tgGentleBgScale", @"transform.scale", @0.84, @1.0, 200.0, 25.0, 0.76);
     }
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (!_hasConfiguration) return;
-    if (!_extractedForFlight) {
-        _slidingClusterContainer.bounds = self.bounds;
-        _slidingClusterContainer.center = CGPointMake(self.bounds.size.width * 0.5, self.bounds.size.height * 0.5);
-    }
-
-    CGFloat w = self.bounds.size.width;
-    UIContentSizeCategory cat = self.traitCollection.preferredContentSizeCategory;
+    if (!_extractedForFlight) { _slidingClusterContainer.bounds = self.bounds; _slidingClusterContainer.center = CGPointMake(self.bounds.size.width * 0.5, self.bounds.size.height * 0.5); }
+    CGFloat w = self.bounds.size.width; UIContentSizeCategory cat = self.traitCollection.preferredContentSizeCategory ?: @"";
     if (!_cachedLayout || fabs(_cachedLayoutWidth - w) > 0.2 || ![_cachedContentSizeCategory isEqualToString:cat]) {
-        _cachedLayoutWidth = w;
-        _cachedContentSizeCategory = cat;
-        _cachedLayout = MUMessageMeasureWithConfig(_config, w, self.traitCollection);
+        _cachedLayoutWidth = w; _cachedContentSizeCategory = cat; _cachedLayout = MUMessageMeasureWithConfig(_config, w, self.traitCollection);
     }
-    MUMessageLayout *layout = _cachedLayout;
-    _selectionBubbleRect = layout.bubbleRect;
+    MUMessageLayout *layout = _cachedLayout; _selectionBubbleRect = layout.bubbleRect;
 
-    // 1. Centered Telegram-Style Translucent Date Pill
     BOOL hasSep = _config.timeSeparatorText.length > 0;
-    _timeSeparatorPillView.hidden = !hasSep;
-    _timeSeparatorLabel.hidden = !hasSep;
-    if (hasSep) {
-        _timeSeparatorPillView.frame = layout.timeSeparatorPillRect;
-        _timeSeparatorLabel.font = [UIFont systemFontOfSize:[MUMessageFont(UIFontTextStyleCaption2, self.traitCollection) pointSize] weight:UIFontWeightSemibold];
-        _timeSeparatorLabel.text = _config.timeSeparatorText;
-        _timeSeparatorLabel.frame = layout.timeSeparatorPillRect;
+    if (MUSetFrameVisible(_timeSeparatorPillView, layout.timeSeparatorPillRect, hasSep)) {
+        _timeSeparatorLabel.font = MUSysFont(UIFontTextStyleCaption2, UIFontWeightSemibold, self.traitCollection); _timeSeparatorLabel.text = _config.timeSeparatorText;
     }
+    MUSetFrameVisible(_timeSeparatorLabel, layout.timeSeparatorPillRect, hasSep);
 
-    // 2. Cluster Sender / DM Header + Live Speaking Waveform
-    _headingLabel.hidden = _config.heading.length == 0;
-    if (!_headingLabel.hidden) {
-        UIFont *baseHead = MUMessageFont(UIFontTextStyleCaption1, self.traitCollection);
-        _headingLabel.font = _config.isDirectMessage
-            ? [UIFont systemFontOfSize:baseHead.pointSize weight:UIFontWeightSemibold]
-            : [UIFont systemFontOfSize:baseHead.pointSize weight:UIFontWeightMedium];
+    if (MUSetFrameVisible(_headingLabel, layout.headingRect, _config.heading.length > 0)) {
+        _headingLabel.font = MUSysFont(UIFontTextStyleCaption1, _config.isDirectMessage ? UIFontWeightSemibold : UIFontWeightMedium, self.traitCollection);
         _headingLabel.textColor = _config.isDirectMessage ? UIColor.systemIndigoColor : UIColor.secondaryLabelColor;
-        _headingLabel.textAlignment = _config.rightSide ? NSTextAlignmentRight : NSTextAlignmentLeft;
-        _headingLabel.text = _config.heading;
-        _headingLabel.frame = layout.headingRect;
+        _headingLabel.textAlignment = _config.rightSide ? NSTextAlignmentRight : NSTextAlignmentLeft; _headingLabel.text = _config.heading;
+        if (!_config.rightSide) _speakingBadgeView.frame = CGRectMake(CGRectGetMinX(layout.headingRect) + MIN(layout.headingTextWidth, layout.headingRect.size.width - 18.0) + 5.0, CGRectGetMidY(layout.headingRect) - 6.0, 13.0, 12.0);
+    } else _speakingBadgeView.alpha = 0.0;
 
-        if (!_config.rightSide) {
-            CGSize fitHead = [_headingLabel sizeThatFits:layout.headingRect.size];
-            _speakingBadgeView.frame = CGRectMake(CGRectGetMinX(layout.headingRect) + MIN(fitHead.width, layout.headingRect.size.width - 18.0) + 5.0,
-                                                  CGRectGetMidY(layout.headingRect) - 6.0,
-                                                  13.0, 12.0);
-        }
-    } else {
-        _speakingBadgeView.alpha = 0.0;
+    BOOL isJumbo = layout.jumboEmojiCount > 0; NSString *msg = _config.message ?: @"";
+    BOOL msgChanged = !(_appliedMsgText == msg || [_appliedMsgText isEqualToString:msg]);
+    if (msgChanged) { _appliedMsgText = [msg copy]; _messageLabel.text = msg; }
+    UIFont *msgFont = MUMessageBodyFont(layout.jumboEmojiCount, self.traitCollection);
+    UIColor *msgColor = (isJumbo || !_config.rightSide) ? UIColor.labelColor : UIColor.whiteColor;
+    if (msgChanged || ![_appliedMsgFont isEqual:msgFont]) { _appliedMsgFont = msgFont; _messageLabel.font = msgFont; }
+    if (msgChanged || ![_appliedMsgColor isEqual:msgColor]) { _appliedMsgColor = msgColor; _messageLabel.textColor = msgColor; }
+    int8_t rFlag = _config.rightSide ? 1 : 0;
+    if (_appliedMsgRightSide != rFlag) {
+        _appliedMsgRightSide = rFlag; static NSDictionary *sLinkAttrs[2]; static dispatch_once_t o;
+        dispatch_once(&o, ^{
+            sLinkAttrs[0] = @{NSForegroundColorAttributeName: UIColor.systemBlueColor, NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle)};
+            sLinkAttrs[1] = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle)};
+        });
+        _messageLabel.linkTextAttributes = sLinkAttrs[rFlag];
     }
+    if (!CGRectEqualToRect(_messageLabel.frame, layout.messageRect)) _messageLabel.frame = layout.messageRect;
 
-    // 3. Text & Bubble Background
-    BOOL isJumboEmoji = layout.jumboEmojiCount > 0;
-    _messageLabel.font = MUMessageBodyFont(layout.jumboEmojiCount, self.traitCollection);
-    _messageLabel.textColor = (isJumboEmoji || !_config.rightSide) ? UIColor.labelColor : UIColor.whiteColor;
-    _messageLabel.linkTextAttributes = @{
-        NSForegroundColorAttributeName: _config.rightSide ? UIColor.whiteColor : UIColor.systemBlueColor,
-        NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle)
-    };
-    if (![_messageLabel.text isEqualToString:_config.message ?: @""]) {
-        _messageLabel.text = _config.message;
-    }
-    _messageLabel.frame = layout.messageRect;
-
-    CGRect backgroundFrame = CGRectZero;
     BOOL hasTextBubble = !CGRectIsEmpty(layout.textBubbleRect);
-    if (hasTextBubble) {
-        backgroundFrame = CGRectInset(layout.textBubbleRect, -MUMessageTailWidth, 0);
-        if (!_config.hasLowerClusterNeighbor && !isJumboEmoji) {
-            backgroundFrame.size.height += MUMessageTailDrop;
-        }
-    }
-    _bubbleBackground.frame = backgroundFrame;
-    _bubbleBackground.hidden = !hasTextBubble || isJumboEmoji;
-    if (!_bubbleBackground.hidden) {
-        [_bubbleBackground setFillColor:[self resolvedBubbleColor]
-                              rightSide:_config.rightSide
-                             groupedTop:_config.hasUpperClusterNeighbor
-                          groupedBottom:_config.hasLowerClusterNeighbor
-                           animateMorph:NO];
-    }
+    CGRect bgFrame = hasTextBubble ? CGRectInset(layout.textBubbleRect, -MUMessageTailWidth, 0.0) : CGRectZero;
+    if (hasTextBubble && !_config.hasLowerClusterNeighbor && !isJumbo) bgFrame.size.height += MUMessageTailDrop;
+    _bubbleBackground.frame = bgFrame; _bubbleBackground.hidden = !hasTextBubble || isJumbo;
+    if (!_bubbleBackground.hidden) [_bubbleBackground setFillColor:[self resolvedBubbleColor] rightSide:_config.rightSide groupedTop:_config.hasUpperClusterNeighbor groupedBottom:_config.hasLowerClusterNeighbor animateMorph:NO];
     _bubbleBackground.alpha = _selected ? 0.78 : 1.0;
 
-    // 4. Telegram-iOS Embedded In-Bubble Quoted Reply Block
     BOOL hasReply = _config.replyPreview.length > 0 && !CGRectIsEmpty(layout.replyBlockRect);
-    _replyBlockBackground.hidden = !hasReply;
-    _replyBarView.hidden = !hasReply;
-    _replyAuthorLabel.hidden = !hasReply || _config.replyAuthor.length == 0;
-    _replyLabel.hidden = !hasReply;
-    if (hasReply) {
-        UIFont *replyCap = MUMessageFont(UIFontTextStyleCaption1, self.traitCollection);
-        _replyBlockBackground.frame = layout.replyBlockRect;
-        _replyBarView.frame = layout.replyBarRect;
-        if (_config.rightSide) {
-            _replyBlockBackground.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.15];
-            _replyBarView.backgroundColor = UIColor.whiteColor;
-            _replyAuthorLabel.textColor = UIColor.whiteColor;
-            _replyLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.86];
-        } else {
-            _replyBlockBackground.backgroundColor = [UIColor.systemBlueColor colorWithAlphaComponent:0.10];
-            _replyBarView.backgroundColor = UIColor.systemBlueColor;
-            _replyAuthorLabel.textColor = UIColor.systemBlueColor;
-            _replyLabel.textColor = UIColor.secondaryLabelColor;
-        }
-        if (!_replyAuthorLabel.hidden) {
-            _replyAuthorLabel.font = [UIFont systemFontOfSize:replyCap.pointSize weight:UIFontWeightSemibold];
-            _replyAuthorLabel.text = _config.replyAuthor;
-            _replyAuthorLabel.frame = layout.replyAuthorRect;
-        }
-        _replyLabel.font = replyCap;
-        _replyLabel.text = _config.replyPreview;
-        _replyLabel.frame = layout.replyTextRect;
+    MUSetFrameVisible(_replyBlockBackground, layout.replyBlockRect, hasReply); MUSetFrameVisible(_replyBarView, layout.replyBarRect, hasReply);
+    MUSetFrameVisible(_replyAuthorLabel, layout.replyAuthorRect, hasReply && _config.replyAuthor.length > 0);
+    if (MUSetFrameVisible(_replyLabel, layout.replyTextRect, hasReply)) {
+        _replyBlockBackground.backgroundColor = _config.rightSide ? [UIColor colorWithWhite:1.0 alpha:0.15] : [UIColor.systemBlueColor colorWithAlphaComponent:0.10];
+        _replyBarView.backgroundColor = _replyAuthorLabel.textColor = _config.rightSide ? UIColor.whiteColor : UIColor.systemBlueColor;
+        _replyLabel.textColor = _config.rightSide ? [UIColor colorWithWhite:1.0 alpha:0.86] : UIColor.secondaryLabelColor;
+        if (!_replyAuthorLabel.hidden) { _replyAuthorLabel.font = MUSysFont(UIFontTextStyleCaption1, UIFontWeightSemibold, self.traitCollection); _replyAuthorLabel.text = _config.replyAuthor; }
+        _replyLabel.font = MUMessageFont(UIFontTextStyleCaption1, self.traitCollection); _replyLabel.text = _config.replyPreview;
     }
 
-    // 5. Embedded Photos (clean 16pt continuous rounded corners)
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    for (NSUInteger i = 0; i < _imageViews.count && i < layout.imageRects.count; i++) {
-        UIImageView *view = _imageViews[i];
-        view.frame = layout.imageRects[i].CGRectValue;
-        view.layer.borderColor = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
-        view.alpha = _selected ? 0.78 : 1.0;
+    if (_imageViews.count) {
+        CGColorRef sep = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection].CGColor; CGFloat a = _selected ? 0.78 : 1.0;
+        MUDisableActions(^{ for (NSUInteger i = 0; i < self->_imageViews.count && i < layout.imageRects.count; i++) { UIImageView *iv = self->_imageViews[i]; iv.frame = layout.imageRects[i].CGRectValue; iv.layer.borderColor = sep; iv.alpha = a; } });
     }
-    [CATransaction commit];
 
-    // 6. Telegram-iOS Inline Bottom-Right Timestamp (+ Checkmark on Outgoing)
-    NSString *inlineTimeText = MUDisplayInlineTimeString(_config);
-    _inlineTimestampLabel.hidden = (inlineTimeText.length == 0 || CGRectIsEmpty(layout.inlineTimeRect));
-    if (!_inlineTimestampLabel.hidden) {
-        _inlineTimestampLabel.font = MUInlineTimestampFont(self.traitCollection);
-        _inlineTimestampLabel.text = inlineTimeText;
-        _inlineTimestampLabel.frame = layout.inlineTimeRect;
+    NSString *inlineTime = MUDisplayInlineTimeString(_config);
+    if (MUSetFrameVisible(_inlineTimestampLabel, layout.inlineTimeRect, inlineTime.length > 0 && !CGRectIsEmpty(layout.inlineTimeRect))) {
+        _inlineTimestampLabel.font = MUInlineTimestampFont(self.traitCollection); _inlineTimestampLabel.text = inlineTime;
         if (layout.inlineTimeUsesPill) {
-            _inlineTimestampLabel.textAlignment = NSTextAlignmentCenter;
-            _inlineTimestampLabel.layer.cornerRadius = layout.inlineTimeRect.size.height * 0.5;
-            if (!isJumboEmoji && _imageViews.count > 0) {
-                _inlineTimestampLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.46];
-                _inlineTimestampLabel.textColor = UIColor.whiteColor;
-            } else {
-                _inlineTimestampLabel.backgroundColor = UIColor.tertiarySystemFillColor;
-                _inlineTimestampLabel.textColor = UIColor.secondaryLabelColor;
-            }
+            BOOL onPhoto = (!isJumbo && _imageViews.count > 0);
+            _inlineTimestampLabel.textAlignment = NSTextAlignmentCenter; _inlineTimestampLabel.layer.cornerRadius = layout.inlineTimeRect.size.height * 0.5;
+            _inlineTimestampLabel.backgroundColor = onPhoto ? [UIColor colorWithWhite:0.0 alpha:0.46] : UIColor.tertiarySystemFillColor;
+            _inlineTimestampLabel.textColor = onPhoto ? UIColor.whiteColor : UIColor.secondaryLabelColor;
         } else {
-            _inlineTimestampLabel.textAlignment = NSTextAlignmentRight;
-            _inlineTimestampLabel.backgroundColor = UIColor.clearColor;
-            _inlineTimestampLabel.layer.cornerRadius = 0.0;
-            _inlineTimestampLabel.textColor = _config.rightSide
-                ? [UIColor colorWithWhite:1.0 alpha:0.74]
-                : UIColor.tertiaryLabelColor;
+            _inlineTimestampLabel.textAlignment = NSTextAlignmentRight; _inlineTimestampLabel.backgroundColor = UIColor.clearColor;
+            _inlineTimestampLabel.layer.cornerRadius = 0.0; _inlineTimestampLabel.textColor = _config.rightSide ? [UIColor colorWithWhite:1.0 alpha:0.74] : UIColor.tertiaryLabelColor;
         }
         [_slidingClusterContainer bringSubviewToFront:_inlineTimestampLabel];
     }
+    if (_linkCardView && !_linkCardView.hidden) _linkCardView.frame = layout.linkCardRect;
 
-    // 7. Rich Link Preview Card
-    if (_linkCardView && !_linkCardView.hidden) {
-        _linkCardView.frame = layout.linkCardRect;
-    }
-
-    // 8. Telegram-iOS InvisibleInkDustNode Overlay (Particles strictly over exact text line fragments & media!)
     if (_invisibleInkView && [_config.effectIdentifier isEqualToString:@"invisible_ink"] && !_invisibleInkView.isRevealed) {
-        CGRect inkFrame = CGRectNull;
-        if (!CGRectIsEmpty(backgroundFrame)) {
-            inkFrame = backgroundFrame;
-        }
-        for (NSValue *imgVal in layout.imageRects) {
-            CGRect ir = imgVal.CGRectValue;
-            if (!CGRectIsEmpty(ir)) {
-                inkFrame = CGRectIsNull(inkFrame) ? ir : CGRectUnion(inkFrame, ir);
-            }
-        }
-        if (CGRectIsNull(inkFrame)) {
-            inkFrame = CGRectInset(layout.bubbleRect, -MUMessageTailWidth, 0);
-        }
-        // Provide airy scatter margin so shockwave-repelled particles disperse freely across and slightly around the bubble
-        inkFrame = CGRectInset(inkFrame, -16.0, -14.0);
-        _invisibleInkView.frame = inkFrame;
-
-        NSMutableArray<NSValue *> *localLineRects = [NSMutableArray array];
-        for (NSValue *lrVal in layout.textLineRectsInMessage) {
-            CGRect inCluster = CGRectOffset(lrVal.CGRectValue, layout.messageRect.origin.x, layout.messageRect.origin.y);
-            [localLineRects addObject:[NSValue valueWithCGRect:CGRectOffset(inCluster, -inkFrame.origin.x, -inkFrame.origin.y)]];
-        }
-        NSMutableArray<NSValue *> *localWordRects = [NSMutableArray array];
-        for (NSValue *wrVal in (layout.textWordRectsInMessage ?: layout.textLineRectsInMessage)) {
-            CGRect inCluster = CGRectOffset(wrVal.CGRectValue, layout.messageRect.origin.x, layout.messageRect.origin.y);
-            [localWordRects addObject:[NSValue valueWithCGRect:CGRectOffset(inCluster, -inkFrame.origin.x, -inkFrame.origin.y)]];
-        }
-        NSMutableArray<NSValue *> *localMediaRects = [NSMutableArray array];
-        for (NSValue *imgVal in layout.imageRects) {
-            CGRect ir = imgVal.CGRectValue;
-            if (!CGRectIsEmpty(ir)) {
-                [localMediaRects addObject:[NSValue valueWithCGRect:CGRectOffset(ir, -inkFrame.origin.x, -inkFrame.origin.y)]];
-            }
-        }
-        UIColor *dustColor = (_config.rightSide && !_bubbleBackground.hidden)
-            ? UIColor.whiteColor
-            : (localMediaRects.count > 0 && _bubbleBackground.hidden ? UIColor.whiteColor : UIColor.labelColor);
-        [_invisibleInkView configureWithParticleColor:dustColor
-                                   lineRectsInOverlay:localLineRects
-                                   wordRectsInOverlay:localWordRects
-                                  mediaRectsInOverlay:localMediaRects];
-        [_slidingClusterContainer bringSubviewToFront:_invisibleInkView];
-        [_slidingClusterContainer bringSubviewToFront:_inlineTimestampLabel];
+        CGRect inkF = CGRectIsEmpty(bgFrame) ? CGRectNull : bgFrame;
+        for (NSValue *v in layout.imageRects) { CGRect ir = v.CGRectValue; if (!CGRectIsEmpty(ir)) inkF = CGRectIsNull(inkF) ? ir : CGRectUnion(inkF, ir); }
+        inkF = CGRectInset(CGRectIsNull(inkF) ? CGRectInset(layout.bubbleRect, -MUMessageTailWidth, 0.0) : inkF, -16.0, -14.0);
+        _invisibleInkView.frame = inkF;
+        CGFloat dx = layout.messageRect.origin.x - inkF.origin.x, dy = layout.messageRect.origin.y - inkF.origin.y;
+        NSArray<NSValue *> *media = MUOffsetRectValues(layout.imageRects, -inkF.origin.x, -inkF.origin.y);
+        UIColor *dust = ((_config.rightSide && !_bubbleBackground.hidden) || (media.count > 0 && _bubbleBackground.hidden)) ? UIColor.whiteColor : UIColor.labelColor;
+        [_invisibleInkView configureWithParticleColor:dust lineRectsInOverlay:MUOffsetRectValues(layout.textLineRectsInMessage, dx, dy) wordRectsInOverlay:MUOffsetRectValues(layout.textWordRectsInMessage ?: layout.textLineRectsInMessage, dx, dy) mediaRectsInOverlay:media];
+        [_slidingClusterContainer bringSubviewToFront:_invisibleInkView]; [_slidingClusterContainer bringSubviewToFront:_inlineTimestampLabel];
     }
-
-    // 8. Optional Attachment Footer
-    _metadataLabel.hidden = _config.footer.length == 0;
-    if (!_metadataLabel.hidden) {
+    if (MUSetFrameVisible(_metadataLabel, layout.metadataRect, _config.footer.length > 0)) {
         _metadataLabel.font = MUMessageFont(UIFontTextStyleCaption2, self.traitCollection);
-        _metadataLabel.textColor = UIColor.linkColor;
-        _metadataLabel.textAlignment = _config.rightSide ? NSTextAlignmentRight : NSTextAlignmentLeft;
-        _metadataLabel.text = _config.footer;
-        _metadataLabel.frame = layout.metadataRect;
+        _metadataLabel.textAlignment = _config.rightSide ? NSTextAlignmentRight : NSTextAlignmentLeft; _metadataLabel.text = _config.footer;
     }
+    _replySwipeIconView.bounds = CGRectMake(0, 0, 26, 26); _replySwipeIconView.center = CGPointMake(-14.0, CGRectGetMidY(layout.bubbleRect));
 
-    // 9. Left-Edge Swipe-to-Reply Icon
-    _replySwipeIconView.bounds = CGRectMake(0, 0, 26.0, 26.0);
-    _replySwipeIconView.center = CGPointMake(-14.0, CGRectGetMidY(layout.bubbleRect));
-
-    // 10. VoiceOver Accessibility Summary
-    BOOL spoilerConcealed = ![self isInvisibleInkRevealed];
-    NSMutableArray *desc = [NSMutableArray array];
+    BOOL concealed = ![self isInvisibleInkRevealed]; NSMutableArray *desc = [NSMutableArray array];
     NSString *accHead = _config.accessibilityHeading ?: _config.heading;
-    if (accHead.length) [desc addObject:accHead];
-    if (_config.replyPreview.length) [desc addObject:_config.replyPreview];
-    if (spoilerConcealed) {
-        [desc addObject:NSLocalizedString(@"Invisible Ink", nil)];
-    } else if (_config.message.length) {
-        [desc addObject:_config.message];
-    }
-    if (_config.sideTimestampText.length) [desc addObject:_config.sideTimestampText];
-    if (_config.footer.length) [desc addObject:_config.footer];
+    if (accHead.length) [desc addObject:accHead]; if (_config.replyPreview.length) [desc addObject:_config.replyPreview];
+    if (concealed) [desc addObject:NSLocalizedString(@"Invisible Ink", nil)]; else if (_config.message.length) [desc addObject:_config.message];
+    if (_config.sideTimestampText.length) [desc addObject:_config.sideTimestampText]; if (_config.footer.length) [desc addObject:_config.footer];
     self.accessibilityLabel = [desc componentsJoinedByString:@", "];
-    self.accessibilityTraits = (spoilerConcealed || _config.footer.length || _config.images.count || _config.imageSizes.count || _config.primaryLinkURL)
-        ? UIAccessibilityTraitButton
-        : UIAccessibilityTraitStaticText;
+    self.accessibilityTraits = (concealed || _config.footer.length || _config.images.count || _config.imageSizes.count || _config.primaryLinkURL) ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
 }
 
-- (CGRect)textBubbleBackgroundFrameInView:(UIView *)targetView {
-    if (!CGRectIsEmpty(_bubbleBackground.frame)) {
-        return [_slidingClusterContainer convertRect:_bubbleBackground.frame toView:targetView];
-    }
-    return [_slidingClusterContainer convertRect:CGRectInset(_selectionBubbleRect, -MUMessageTailWidth, 0) toView:targetView];
-}
-
-- (BOOL)isJumboEmojiBubble {
-    return _bubbleBackground.hidden && _config.message.length > 0 && !_config.images.count && !_config.imageSizes.count && !_config.primaryLinkURL;
-}
-
+- (CGRect)textBubbleBackgroundFrameInView:(UIView *)target { return [_slidingClusterContainer convertRect:!CGRectIsEmpty(_bubbleBackground.frame) ? _bubbleBackground.frame : CGRectInset(_selectionBubbleRect, -MUMessageTailWidth, 0.0) toView:target]; }
+- (BOOL)isJumboEmojiBubble { return _bubbleBackground.hidden && _config.message.length > 0 && !_config.images.count && !_config.imageSizes.count && !_config.primaryLinkURL; }
 - (UIView *)extractClusterContainerForFlightTransition {
-    [self layoutIfNeeded];
-    _extractedForFlight = YES;
-    _flightHidden = NO;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _slidingClusterContainer.alpha = 1.0;
-    _slidingClusterContainer.transform = CGAffineTransformIdentity;
-    if (!_timeSeparatorPillView.hidden) {
-        _timeSeparatorPillView.alpha = 0.0;
-        _timeSeparatorLabel.alpha = 0.0;
-    }
-    [CATransaction commit];
-    if (!_timeSeparatorPillView.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:0.28 delay:0.04 options:UIViewAnimationOptionCurveEaseOut animations:^{
-            self->_timeSeparatorPillView.alpha = 1.0;
-            self->_timeSeparatorLabel.alpha = 1.0;
-        } completion:nil];
-    }
+    [self layoutIfNeeded]; _extractedForFlight = YES; _flightHidden = NO;
+    MUDisableActions(^{
+        self->_slidingClusterContainer.alpha = 1.0; self->_slidingClusterContainer.transform = CGAffineTransformIdentity;
+        if (!self->_timeSeparatorPillView.hidden) self->_timeSeparatorPillView.alpha = self->_timeSeparatorLabel.alpha = 0.0;
+    });
+    if (!_timeSeparatorPillView.hidden && self.window && !UIAccessibilityIsReduceMotionEnabled())
+        [UIView animateWithDuration:0.28 delay:0.04 options:UIViewAnimationOptionCurveEaseOut animations:^{ self->_timeSeparatorPillView.alpha = self->_timeSeparatorLabel.alpha = 1.0; } completion:nil];
     return _slidingClusterContainer;
 }
-
 - (void)restoreExtractedClusterContainer {
     if (!_extractedForFlight && _slidingClusterContainer.superview == self) return;
-    _extractedForFlight = NO;
-    _flightHidden = NO;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    [_slidingClusterContainer.layer removeAllAnimations];
-    if (_slidingClusterContainer.superview != self) {
-        [self insertSubview:_slidingClusterContainer belowSubview:_replySwipeIconView];
-    }
-    _slidingClusterContainer.bounds = self.bounds;
-    _slidingClusterContainer.center = CGPointMake(self.bounds.size.width * 0.5, self.bounds.size.height * 0.5);
-    _slidingClusterContainer.alpha = 1.0;
-    _timeSeparatorPillView.alpha = 1.0;
-    _timeSeparatorLabel.alpha = 1.0;
-    [self updateInteractiveTransforms];
-    [CATransaction commit];
+    _extractedForFlight = _flightHidden = NO;
+    MUDisableActions(^{
+        [self->_slidingClusterContainer.layer removeAllAnimations];
+        if (self->_slidingClusterContainer.superview != self) [self insertSubview:self->_slidingClusterContainer belowSubview:self->_replySwipeIconView];
+        self->_slidingClusterContainer.bounds = self.bounds; self->_slidingClusterContainer.center = CGPointMake(self.bounds.size.width * 0.5, self.bounds.size.height * 0.5);
+        self->_slidingClusterContainer.alpha = self->_timeSeparatorPillView.alpha = self->_timeSeparatorLabel.alpha = 1.0; [self updateInteractiveTransforms];
+    });
 }
-
-// Direct 120Hz GPU port of ChatMessageBackground.animateFrom(sourceView:transition:) in Telegram-iOS
-- (void)animateExtractedMorphFromCapsuleSize:(CGSize)capsuleSize
-                     composerContentSnapshot:(UIView *)composerContentSnapshot
-                          textFrameInCapsule:(CGRect)textFrameInCapsule
-                            initialFillColor:(UIColor *)initialFillColor
-                          horizontalDuration:(CFTimeInterval)horizontalDuration
-                            verticalDuration:(CFTimeInterval)verticalDuration {
-    CGRect bgFrame = !_bubbleBackground.hidden ? _bubbleBackground.frame : CGRectInset(_selectionBubbleRect, -MUMessageTailWidth, 0);
-    if (CGRectIsEmpty(bgFrame)) return;
-
-    CGFloat yDelta = bgFrame.size.height - capsuleSize.height;
-
-    if (!_bubbleBackground.hidden) {
-        [_bubbleBackground animateFromCapsuleSize:capsuleSize
-                                 initialFillColor:initialFillColor
-                               horizontalDuration:horizontalDuration
-                                 verticalDuration:verticalDuration];
-    } else if ([self isJumboEmojiBubble]) {
-        CASpringAnimation *emojiPop = MUTelegramCellSpringAnimation(@"transform.scale", 1.0, 300.0, 24.0, verticalDuration);
-        emojiPop.fromValue = @(0.42);
-        emojiPop.toValue = @(1.0);
-        [_messageLabel.layer addAnimation:emojiPop forKey:@"tgJumboEmojiPop"];
+- (void)animateExtractedMorphFromCapsuleSize:(CGSize)cap composerContentSnapshot:(UIView *)snap textFrameInCapsule:(CGRect)tf initialFillColor:(UIColor *)fill horizontalDuration:(CFTimeInterval)hDur verticalDuration:(CFTimeInterval)vDur {
+    CGRect bg = !_bubbleBackground.hidden ? _bubbleBackground.frame : CGRectInset(_selectionBubbleRect, -MUMessageTailWidth, 0.0); if (CGRectIsEmpty(bg)) return;
+    if (!_bubbleBackground.hidden) [_bubbleBackground animateFromCapsuleSize:cap initialFillColor:fill horizontalDuration:hDur verticalDuration:vDur];
+    else if ([self isJumboEmojiBubble]) MUAddCellSpring(_messageLabel.layer, @"tgJumboEmojiPop", @"transform.scale", @0.42, @1.0, 300.0, 24.0, vDur);
+    if (snap) {
+        snap.userInteractionEnabled = NO;
+        snap.frame = CGRectMake(bg.origin.x + MUMessageTailWidth + tf.origin.x, bg.origin.y + (bg.size.height - cap.height) + tf.origin.y, tf.size.width, tf.size.height);
+        [_slidingClusterContainer addSubview:snap]; MUAddBasicAnim(snap.layer, @"tgSrcTextFade", @"opacity", @1.0f, @0.0f, 0.14, nil, YES, ^{ [snap removeFromSuperview]; });
     }
-
-    // Cross-fade live GPU composer snapshotView -> live bubble foreground (including live 120Hz InvisibleInk particles!)
-    if (composerContentSnapshot) {
-        composerContentSnapshot.userInteractionEnabled = NO;
-        composerContentSnapshot.frame = CGRectMake(bgFrame.origin.x + MUMessageTailWidth + textFrameInCapsule.origin.x,
-                                                   bgFrame.origin.y + yDelta + textFrameInCapsule.origin.y,
-                                                   textFrameInCapsule.size.width,
-                                                   textFrameInCapsule.size.height);
-        [_slidingClusterContainer addSubview:composerContentSnapshot];
-
-        CABasicAnimation *fadeOut = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fadeOut.fromValue = @(1.0f);
-        fadeOut.toValue = @(0.0f);
-        fadeOut.duration = 0.14;
-        fadeOut.fillMode = kCAFillModeForwards;
-        fadeOut.removedOnCompletion = NO;
-        MUConfigureProMotionAnimation(fadeOut);
-        [CATransaction begin];
-        [CATransaction setCompletionBlock:^{
-            [composerContentSnapshot removeFromSuperview];
-        }];
-        [composerContentSnapshot.layer addAnimation:fadeOut forKey:@"tgSrcTextFade"];
-        [CATransaction commit];
-    }
-
-    NSArray<UIView *> *foregroundViews = @[
-        _messageLabel,
-        _inlineTimestampLabel,
-        _replyBlockBackground,
-        _replyBarView,
-        _replyAuthorLabel,
-        _replyLabel
-    ];
-    for (UIView *fg in foregroundViews) {
-        if (!fg || fg.hidden || fg.alpha < 0.01) continue;
-        CABasicAnimation *fadeIn = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fadeIn.fromValue = @(0.0f);
-        fadeIn.toValue = @(fg.alpha);
-        fadeIn.duration = 0.16;
-        MUConfigureProMotionAnimation(fadeIn);
-        [fg.layer addAnimation:fadeIn forKey:@"tgFgFadeIn"];
-    }
-    if (_invisibleInkView && !_invisibleInkView.hidden && !_invisibleInkView.isRevealed) {
-        CABasicAnimation *dustIn = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        dustIn.fromValue = @(0.0f);
-        dustIn.toValue = @(1.0f);
-        dustIn.duration = 0.18;
-        MUConfigureProMotionAnimation(dustIn);
-        [_invisibleInkView.layer addAnimation:dustIn forKey:@"tgDustFadeIn"];
-    }
+    for (UIView *fg in @[_messageLabel, _inlineTimestampLabel, _replyBlockBackground, _replyBarView, _replyAuthorLabel, _replyLabel])
+        if (!fg.hidden && fg.alpha >= 0.01) MUAddBasicAnim(fg.layer, @"tgFgFadeIn", @"opacity", @0.0f, @((float)fg.alpha), 0.16, nil, NO, nil);
+    if (_invisibleInkView && !_invisibleInkView.hidden && !_invisibleInkView.isRevealed) MUAddBasicAnim(_invisibleInkView.layer, @"tgDustFadeIn", @"opacity", @0.0f, @1.0f, 0.18, nil, NO, nil);
 }
-
-- (BOOL)attachmentFooterContainsPoint:(CGPoint)point {
-    CGPoint local = [self convertPoint:point toView:_slidingClusterContainer];
-    return !_metadataLabel.hidden && CGRectContainsPoint(CGRectInset(_metadataLabel.frame, -6, -6), local);
-}
-
-- (NSInteger)imageIndexAtPoint:(CGPoint)point {
-    CGPoint local = [self convertPoint:point toView:_slidingClusterContainer];
-    for (NSUInteger i = 0; i < _imageViews.count; i++) {
-        if (CGRectContainsPoint(_imageViews[i].frame, local)) return (NSInteger)i;
-    }
+- (BOOL)attachmentFooterContainsPoint:(CGPoint)pt { return !_metadataLabel.hidden && CGRectContainsPoint(CGRectInset(_metadataLabel.frame, -6.0, -6.0), [self convertPoint:pt toView:_slidingClusterContainer]); }
+- (NSInteger)imageIndexAtPoint:(CGPoint)pt {
+    CGPoint local = [self convertPoint:pt toView:_slidingClusterContainer];
+    for (NSUInteger i = 0; i < _imageViews.count; i++) if (CGRectContainsPoint(_imageViews[i].frame, local)) return (NSInteger)i;
     return NSNotFound;
 }
-
 - (BOOL)isSelected { return _selected; }
-- (void)setSelected:(BOOL)value { _selected = value; [self setNeedsLayout]; }
+- (void)setSelected:(BOOL)v { _selected = v; [self setNeedsLayout]; }
+- (BOOL)isEditMenuVisible { return _contextMenuActive || _messageLabel.selectedRange.length > 0; }
+- (void)dismissEditMenu { [_contextMenuInteraction dismissMenu]; _messageLabel.selectedRange = NSMakeRange(0, 0); [_messageLabel resignFirstResponder]; }
 
-- (BOOL)isEditMenuVisible {
-    return _contextMenuActive || _messageLabel.selectedRange.length > 0;
+#pragma mark - Context Menu & Shared Bubble Actions
+
+- (void)enumerateBubbleActionsFull:(BOOL)full block:(void (^)(NSString *t, NSString *sym, BOOL dest, dispatch_block_t run))emit {
+    MUMessageBubbleTableViewCell *cell = _cell; id<MUMessageBubbleTableViewCellDelegate> del = cell.delegate;
+    if ([del respondsToSelector:@selector(messageBubbleTableViewCellRequestedReply:)]) emit(NSLocalizedString(@"Reply", nil), @"arrowshape.turn.up.left", NO, ^{ [del messageBubbleTableViewCellRequestedReply:cell]; });
+    if (_config.message.length > 0 && [self isInvisibleInkRevealed]) emit(NSLocalizedString(@"Copy", nil), @"doc.on.doc", NO, ^{ [del messageBubbleTableViewCellRequestedCopy:cell]; });
+    if (full) {
+        if (_config.canDirectMessageSender && [del respondsToSelector:@selector(messageBubbleTableViewCellRequestedDirectMessage:)]) emit(NSLocalizedString(@"Direct Message", nil), @"bubble.left", NO, ^{ [del messageBubbleTableViewCellRequestedDirectMessage:cell]; });
+        if ((_config.images.count > 0 || _config.imageSizes.count > 0) && [del respondsToSelector:@selector(messageBubbleTableViewCellRequestedImageViewer:)]) emit(NSLocalizedString(@"View Image", nil), @"photo", NO, ^{ [del messageBubbleTableViewCellRequestedImageViewer:cell]; });
+        if (_config.primaryLinkURL && [del respondsToSelector:@selector(messageBubbleTableViewCell:requestedOpenURL:)]) { NSURL *u = _config.primaryLinkURL; emit(NSLocalizedString(@"Open Link", nil), @"safari", NO, ^{ [del messageBubbleTableViewCell:cell requestedOpenURL:u]; }); }
+    }
+    emit(NSLocalizedString(@"Delete", nil), @"trash", YES, ^{ [del messageBubbleTableViewCellRequestedDeletion:cell]; });
 }
-
-- (void)dismissEditMenu {
-    [_contextMenuInteraction dismissMenu];
-    _messageLabel.selectedRange = NSMakeRange(0, 0);
-    [_messageLabel resignFirstResponder];
-}
-
-#pragma mark - UIContextMenuInteractionDelegate (iMessage Blur & Clipped Lift Preview)
-
 - (UITargetedPreview *)targetedBubblePreview {
-    UIPreviewParameters *params = [UIPreviewParameters new];
-    params.backgroundColor = UIColor.clearColor;
-    BOOL textOnlyBubble = !_bubbleBackground.hidden && !CGRectIsEmpty(_bubbleBackground.frame) &&
-                          _imageViews.count == 0 && (!_linkCardView || _linkCardView.hidden);
-    if (textOnlyBubble) {
-        UIBezierPath *shape = [_bubbleBackground currentBubblePath];
-        if (shape) {
-            UIBezierPath *translated = [shape copy];
-            [translated applyTransform:CGAffineTransformMakeTranslation(_bubbleBackground.frame.origin.x, _bubbleBackground.frame.origin.y)];
-            params.visiblePath = translated;
-        }
-    } else if (!CGRectIsEmpty(_selectionBubbleRect)) {
-        params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:_selectionBubbleRect cornerRadius:16.0];
-    }
-    if (_slidingClusterContainer.window != nil) {
-        return [[UITargetedPreview alloc] initWithView:_slidingClusterContainer parameters:params];
-    }
-    CGRect targetFrame = (params.visiblePath && !CGRectIsEmpty(params.visiblePath.bounds))
-        ? params.visiblePath.bounds
-        : (!CGRectIsEmpty(_selectionBubbleRect) ? _selectionBubbleRect : _slidingClusterContainer.bounds);
-    UIPreviewTarget *target = [[UIPreviewTarget alloc] initWithContainer:self center:CGPointMake(CGRectGetMidX(targetFrame), CGRectGetMidY(targetFrame))];
-    return [[UITargetedPreview alloc] initWithView:_slidingClusterContainer parameters:params target:target];
+    UIPreviewParameters *params = [UIPreviewParameters new]; params.backgroundColor = UIColor.clearColor;
+    if (!_bubbleBackground.hidden && !CGRectIsEmpty(_bubbleBackground.frame) && !_imageViews.count && (!_linkCardView || _linkCardView.hidden)) {
+        UIBezierPath *s = [[_bubbleBackground currentBubblePath] copy];
+        if (s) { [s applyTransform:CGAffineTransformMakeTranslation(_bubbleBackground.frame.origin.x, _bubbleBackground.frame.origin.y)]; params.visiblePath = s; }
+    } else if (!CGRectIsEmpty(_selectionBubbleRect)) params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:_selectionBubbleRect cornerRadius:16.0];
+    if (_slidingClusterContainer.window != nil) return [[UITargetedPreview alloc] initWithView:_slidingClusterContainer parameters:params];
+    CGRect tf = (params.visiblePath && !CGRectIsEmpty(params.visiblePath.bounds)) ? params.visiblePath.bounds : (!CGRectIsEmpty(_selectionBubbleRect) ? _selectionBubbleRect : _slidingClusterContainer.bounds);
+    return [[UITargetedPreview alloc] initWithView:_slidingClusterContainer parameters:params target:[[UIPreviewTarget alloc] initWithContainer:self center:CGPointMake(CGRectGetMidX(tf), CGRectGetMidY(tf))]];
 }
-
-- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configuration:(UIContextMenuConfiguration *)configuration highlightPreviewForItemWithIdentifier:(id<NSCopying>)identifier {
-    return [self targetedBubblePreview];
-}
-
-- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configuration:(UIContextMenuConfiguration *)configuration dismissalPreviewForItemWithIdentifier:(id<NSCopying>)identifier {
-    return [self targetedBubblePreview];
-}
-
-- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
-    if (!_hasConfiguration || _extractedForFlight) return nil;
-    CGRect hitBox = CGRectInset(_selectionBubbleRect, -10.0, -6.0);
-    if (!CGRectContainsPoint(hitBox, location)) return nil;
-
-    __weak MUMessageBubbleView *weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
-        MUMessageBubbleView *strong = weakSelf;
-        if (!strong) return nil;
-        MUMessageBubbleTableViewCell *cell = strong->_cell;
-        id<MUMessageBubbleTableViewCellDelegate> del = [cell delegate];
-        NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
-
-        if ([del respondsToSelector:@selector(messageBubbleTableViewCellRequestedReply:)]) {
-            [actions addObject:[UIAction actionWithTitle:NSLocalizedString(@"Reply", nil)
-                                                   image:[UIImage systemImageNamed:@"arrowshape.turn.up.left"]
-                                              identifier:nil
-                                                 handler:^(__kindof UIAction *action) {
-                [del messageBubbleTableViewCellRequestedReply:cell];
-            }]];
-        }
-
-        if (strong->_config.message.length > 0 && [strong isInvisibleInkRevealed]) {
-            [actions addObject:[UIAction actionWithTitle:NSLocalizedString(@"Copy", nil)
-                                                   image:[UIImage systemImageNamed:@"doc.on.doc"]
-                                              identifier:nil
-                                                 handler:^(__kindof UIAction *action) {
-                [del messageBubbleTableViewCellRequestedCopy:cell];
-            }]];
-        }
-
-        if (strong->_config.canDirectMessageSender && [del respondsToSelector:@selector(messageBubbleTableViewCellRequestedDirectMessage:)]) {
-            [actions addObject:[UIAction actionWithTitle:NSLocalizedString(@"Direct Message", nil)
-                                                   image:[UIImage systemImageNamed:@"bubble.left"]
-                                              identifier:nil
-                                                 handler:^(__kindof UIAction *action) {
-                [del messageBubbleTableViewCellRequestedDirectMessage:cell];
-            }]];
-        }
-
-        if ((strong->_config.images.count > 0 || strong->_config.imageSizes.count > 0) &&
-            [del respondsToSelector:@selector(messageBubbleTableViewCellRequestedImageViewer:)]) {
-            [actions addObject:[UIAction actionWithTitle:NSLocalizedString(@"View Image", nil)
-                                                   image:[UIImage systemImageNamed:@"photo"]
-                                              identifier:nil
-                                                 handler:^(__kindof UIAction *action) {
-                [del messageBubbleTableViewCellRequestedImageViewer:cell];
-            }]];
-        }
-
-        if (strong->_config.primaryLinkURL && [del respondsToSelector:@selector(messageBubbleTableViewCell:requestedOpenURL:)]) {
-            NSURL *targetURL = strong->_config.primaryLinkURL;
-            [actions addObject:[UIAction actionWithTitle:NSLocalizedString(@"Open Link", nil)
-                                                   image:[UIImage systemImageNamed:@"safari"]
-                                              identifier:nil
-                                                 handler:^(__kindof UIAction *action) {
-                [del messageBubbleTableViewCell:cell requestedOpenURL:targetURL];
-            }]];
-        }
-
-        UIAction *delAction = [UIAction actionWithTitle:NSLocalizedString(@"Delete", nil)
-                                                  image:[UIImage systemImageNamed:@"trash"]
-                                             identifier:nil
-                                                handler:^(__kindof UIAction *action) {
-            [del messageBubbleTableViewCellRequestedDeletion:cell];
-        }];
-        delAction.attributes = UIMenuElementAttributesDestructive;
-        [actions addObject:delAction];
-
-        return [UIMenu menuWithTitle:@"" children:actions];
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)i configuration:(UIContextMenuConfiguration *)c highlightPreviewForItemWithIdentifier:(id<NSCopying>)id { return [self targetedBubblePreview]; }
+- (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)i configuration:(UIContextMenuConfiguration *)c dismissalPreviewForItemWithIdentifier:(id<NSCopying>)id { return [self targetedBubblePreview]; }
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a { _contextMenuActive = YES; }
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)i willEndForConfiguration:(UIContextMenuConfiguration *)c animator:(id<UIContextMenuInteractionAnimating>)a { _contextMenuActive = NO; [self setSelected:NO]; }
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)i configurationForMenuAtLocation:(CGPoint)loc {
+    if (!_hasConfiguration || _extractedForFlight || !CGRectContainsPoint(CGRectInset(_selectionBubbleRect, -10.0, -6.0), loc)) return nil;
+    __weak MUMessageBubbleView *ws = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *s) {
+        MUMessageBubbleView *strong = ws; if (!strong) return nil;
+        NSMutableArray<UIMenuElement *> *acts = [NSMutableArray array];
+        [strong enumerateBubbleActionsFull:YES block:^(NSString *t, NSString *sym, BOOL dest, dispatch_block_t run) { [acts addObject:MUMakeAction(t, sym, dest ? UIMenuElementAttributesDestructive : 0, UIMenuElementStateOff, run)]; }];
+        return [UIMenu menuWithTitle:@"" children:acts];
     }];
 }
-
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
-    _contextMenuActive = YES;
+- (UIMenu *)textView:(UITextView *)tv editMenuForTextInRange:(NSRange)r suggestedActions:(NSArray<UIMenuElement *> *)suggested {
+    return [UIMenu menuWithChildren:[suggested arrayByAddingObject:MUMakeAction(NSLocalizedString(@"Delete", nil), @"trash", UIMenuElementAttributesDestructive, UIMenuElementStateOff, ^{ [self->_cell.delegate messageBubbleTableViewCellRequestedDeletion:self->_cell]; })]];
 }
-
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction willEndForConfiguration:(UIContextMenuConfiguration *)configuration animator:(id<UIContextMenuInteractionAnimating>)animator {
-    _contextMenuActive = NO;
-    [self setSelected:NO];
-}
-
-- (UIMenu *)textView:(UITextView *)textView editMenuForTextInRange:(NSRange)range suggestedActions:(NSArray<UIMenuElement *> *)suggestedActions {
-    UIAction *delete = [UIAction actionWithTitle:NSLocalizedString(@"Delete", nil)
-                                           image:[UIImage systemImageNamed:@"trash"]
-                                      identifier:nil
-                                         handler:^(__kindof UIAction *action) {
-        [[self->_cell delegate] messageBubbleTableViewCellRequestedDeletion:self->_cell];
-    }];
-    delete.attributes = UIMenuElementAttributesDestructive;
-    return [UIMenu menuWithChildren:[suggestedActions arrayByAddingObject:delete]];
-}
-
 - (BOOL)accessibilityActivate {
-    if (![self isInvisibleInkRevealed]) {
-        [self revealInvisibleInkAtPoint:CGPointMake(CGRectGetMidX(_selectionBubbleRect), CGRectGetMidY(_selectionBubbleRect)) animated:YES];
-        return YES;
-    }
+    if (![self isInvisibleInkRevealed]) { [self revealInvisibleInkAtPoint:CGPointMake(CGRectGetMidX(_selectionBubbleRect), CGRectGetMidY(_selectionBubbleRect)) animated:YES]; return YES; }
     if (!_config.footer.length && !_config.images.count && !_config.imageSizes.count && !_config.primaryLinkURL) return NO;
-    [[_cell delegate] messageBubbleTableViewCellRequestedAttachmentViewer:_cell];
-    return YES;
+    [_cell.delegate messageBubbleTableViewCellRequestedAttachmentViewer:_cell]; return YES;
 }
-
 - (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
     if (!_hasConfiguration) return @[];
-    NSMutableArray *acts = [NSMutableArray array];
-    if ([[_cell delegate] respondsToSelector:@selector(messageBubbleTableViewCellRequestedReply:)]) {
-        [acts addObject:[[UIAccessibilityCustomAction alloc] initWithName:NSLocalizedString(@"Reply", nil) target:self selector:@selector(accessibilityReply)]];
-    }
-    if (_config.message.length > 0 && [self isInvisibleInkRevealed]) {
-        [acts addObject:[[UIAccessibilityCustomAction alloc] initWithName:NSLocalizedString(@"Copy", nil) target:self selector:@selector(accessibilityCopy)]];
-    }
-    [acts addObject:[[UIAccessibilityCustomAction alloc] initWithName:NSLocalizedString(@"Delete", nil) target:self selector:@selector(accessibilityDelete)]];
+    NSMutableArray<UIAccessibilityCustomAction *> *acts = [NSMutableArray array];
+    [self enumerateBubbleActionsFull:NO block:^(NSString *t, NSString *sym, BOOL dest, dispatch_block_t run) { [acts addObject:[[UIAccessibilityCustomAction alloc] initWithName:t actionHandler:^BOOL(UIAccessibilityCustomAction *a) { run(); return YES; }]]; }];
     return acts;
 }
-
-- (BOOL)accessibilityReply { [[_cell delegate] messageBubbleTableViewCellRequestedReply:_cell]; return YES; }
-- (BOOL)accessibilityCopy { [[_cell delegate] messageBubbleTableViewCellRequestedCopy:_cell]; return YES; }
-- (BOOL)accessibilityDelete { [[_cell delegate] messageBubbleTableViewCellRequestedDeletion:_cell]; return YES; }
-
 @end
 
 #pragma mark - Table View Cell Wrapper
 
-@interface MUMessageBubbleTableViewCell () <UIGestureRecognizerDelegate> {
-    MUMessageBubbleView *_bubbleView;
-    UIPanGestureRecognizer *_replySwipeRecognizer;
-    BOOL _replyThresholdCrossed;
-    __weak id<MUMessageBubbleTableViewCellDelegate> _delegate;
-}
+@interface MUMessageBubbleTableViewCell () <UIGestureRecognizerDelegate>
 @end
-
-@implementation MUMessageBubbleTableViewCell
-
-+ (UIColor *)outgoingBubbleColorAtViewportProgress:(CGFloat)progress traitCollection:(UITraitCollection *)traits {
-    CGFloat t = MIN(1.0, MAX(0.0, progress));
-    BOOL dark = (traits.userInterfaceStyle == UIUserInterfaceStyleDark);
-    // Authentic iMessage sky-to-royal vertical viewport gradient
-    CGFloat rTop = dark ? 0.14 : 0.15, gTop = dark ? 0.60 : 0.65, bTop = 1.00;
-    CGFloat rBot = dark ? 0.04 : 0.00, gBot = dark ? 0.39 : 0.43, bBot = dark ? 0.96 : 0.98;
-    return [UIColor colorWithRed:(rTop + (rBot - rTop) * t)
-                           green:(gTop + (gBot - gTop) * t)
-                            blue:(bBot + (bTop - bBot) * (1.0 - t))
-                           alpha:1.0];
+@implementation MUMessageBubbleTableViewCell {
+    MUMessageBubbleView *_bubbleView; UIPanGestureRecognizer *_replySwipeRecognizer; BOOL _replyThresholdCrossed;
 }
-
-+ (CGFloat)heightForCellWithConfiguration:(MUMessageCellConfiguration *)config width:(CGFloat)width traitCollection:(UITraitCollection *)traits {
-    if (!config) return 0.0;
-    return MUMessageMeasureWithConfig(config, width, traits).height;
-}
-
++ (UIColor *)outgoingBubbleColorAtViewportProgress:(CGFloat)p traitCollection:(UITraitCollection *)tc { return MUOutgoingGradientColorForStep(tc.userInterfaceStyle == UIUserInterfaceStyleDark, (NSInteger)lrint(MIN(1.0, MAX(0.0, p)) * 32.0)); }
++ (CGFloat)heightForCellWithConfiguration:(MUMessageCellConfiguration *)c width:(CGFloat)w traitCollection:(UITraitCollection *)tc { return c ? MUMessageMeasureWithConfig(c, w, tc).height : 0.0; }
 - (id)initWithReuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseIdentifier])) {
-        self.selectionStyle = UITableViewCellSelectionStyleNone;
-        self.backgroundColor = UIColor.clearColor;
-        self.clipsToBounds = NO;
-        self.contentView.clipsToBounds = NO;
-
+        self.selectionStyle = UITableViewCellSelectionStyleNone; self.backgroundColor = UIColor.clearColor; self.clipsToBounds = self.contentView.clipsToBounds = NO;
         _bubbleView = [[MUMessageBubbleView alloc] initWithFrame:self.contentView.bounds andTableViewCell:self];
-        _bubbleView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [self.contentView addSubview:_bubbleView];
-
+        _bubbleView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [self.contentView addSubview:_bubbleView];
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleBubbleTap:)];
-        tap.delegate = self;
-        [_bubbleView addGestureRecognizer:tap];
-
+        tap.delegate = self; [_bubbleView addGestureRecognizer:tap];
         _replySwipeRecognizer = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleReplySwipe:)];
-        _replySwipeRecognizer.delegate = self;
-        [_bubbleView addGestureRecognizer:_replySwipeRecognizer];
+        _replySwipeRecognizer.delegate = self; [_bubbleView addGestureRecognizer:_replySwipeRecognizer];
     }
     return self;
 }
-
 - (void)prepareForReuse {
     [super prepareForReuse];
-    [self.contentView.layer removeAllAnimations];
-    self.contentView.transform = CGAffineTransformIdentity;
-    self.contentView.alpha = 1.0;
-    [_bubbleView restoreExtractedClusterContainer];
-    [_bubbleView dismissEditMenu];
-    [_bubbleView setSelected:NO];
-    [_bubbleView setFlightContentHidden:NO];
-    [_bubbleView setReplySwipeOffset:0];
-    _delegate = nil;
+    [self.contentView.layer removeAllAnimations]; self.contentView.transform = CGAffineTransformIdentity; self.contentView.alpha = 1.0;
+    [_bubbleView restoreExtractedClusterContainer]; [_bubbleView dismissEditMenu];
+    [_bubbleView setSelected:NO]; [_bubbleView setFlightContentHidden:NO]; [_bubbleView setReplySwipeOffset:0.0]; self.delegate = nil;
 }
-
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
-    if (![_bubbleView hasConfiguration]) return NO;
-    if (gestureRecognizer == _replySwipeRecognizer) {
-        CGPoint v = [_replySwipeRecognizer velocityInView:_bubbleView];
-        // Right-swipe on a bubble triggers iMessage quick quote-reply without interfering with vertical scroll
-        return v.x > 25.0 && fabs(v.x) > fabs(v.y) * 1.4;
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (!_bubbleView.hasConfiguration) return NO;
+    if (g == _replySwipeRecognizer) { CGPoint v = [_replySwipeRecognizer velocityInView:_bubbleView]; return v.x > 25.0 && fabs(v.x) > fabs(v.y) * 1.4; }
+    return YES;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    if (!_bubbleView.hasConfiguration) return NO;
+    if ([g isKindOfClass:UITapGestureRecognizer.class]) {
+        for (UIView *v = touch.view; v && v != self; v = v.superview)
+            if ([v isKindOfClass:UITextView.class] || [v isKindOfClass:UIControl.class] || [v isKindOfClass:MUInvisibleInkOverlayView.class]) return NO;
+        CGPoint pt = [touch locationInView:_bubbleView]; return [_bubbleView imageIndexAtPoint:pt] != NSNotFound || [_bubbleView attachmentFooterContainsPoint:pt];
     }
     return YES;
 }
-
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (![_bubbleView hasConfiguration]) return NO;
-    if ([gestureRecognizer isKindOfClass:UITapGestureRecognizer.class]) {
-        for (UIView *view = touch.view; view && view != self; view = view.superview) {
-            if ([view isKindOfClass:UITextView.class] || [view isKindOfClass:UIControl.class] || [view isKindOfClass:MUInvisibleInkOverlayView.class]) {
-                return NO;
-            }
-        }
-        CGPoint point = [touch locationInView:_bubbleView];
-        return [_bubbleView imageIndexAtPoint:point] != NSNotFound || [_bubbleView attachmentFooterContainsPoint:point];
-    }
-    return YES;
-}
-
 - (void)handleBubbleTap:(UITapGestureRecognizer *)tap {
     if ([_bubbleView isSelected]) return;
-    CGPoint pt = [tap locationInView:_bubbleView];
-    if ([_bubbleView imageIndexAtPoint:pt] != NSNotFound && [_delegate respondsToSelector:@selector(messageBubbleTableViewCellRequestedImageViewer:)]) {
-        [_delegate messageBubbleTableViewCellRequestedImageViewer:self];
-        return;
-    }
-    [_delegate messageBubbleTableViewCellRequestedAttachmentViewer:self];
+    if ([_bubbleView imageIndexAtPoint:[tap locationInView:_bubbleView]] != NSNotFound && [self.delegate respondsToSelector:@selector(messageBubbleTableViewCellRequestedImageViewer:)]) [self.delegate messageBubbleTableViewCellRequestedImageViewer:self];
+    else [self.delegate messageBubbleTableViewCellRequestedAttachmentViewer:self];
 }
-
 - (void)handleReplySwipe:(UIPanGestureRecognizer *)pan {
-    switch (pan.state) {
-        case UIGestureRecognizerStateBegan:
-            _replyThresholdCrossed = NO;
-            break;
-        case UIGestureRecognizerStateChanged: {
-            CGFloat tx = MAX(0.0, [pan translationInView:_bubbleView].x);
-            CGFloat damped = tx <= 48.0 ? tx * 0.85 : 40.8 + (tx - 48.0) * 0.22;
-            [_bubbleView setReplySwipeOffset:MIN(68.0, damped)];
-            if (damped >= 42.0 && !_replyThresholdCrossed) {
-                _replyThresholdCrossed = YES;
-                UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-                [gen impactOccurred];
-            } else if (damped < 36.0) {
-                _replyThresholdCrossed = NO;
-            }
-            break;
-        }
-        case UIGestureRecognizerStateEnded:
-        case UIGestureRecognizerStateCancelled: {
-            BOOL shouldReply = _replyThresholdCrossed && pan.state == UIGestureRecognizerStateEnded;
-            _replyThresholdCrossed = NO;
-            [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
-                [self->_bubbleView setReplySwipeOffset:0.0];
-            } completion:nil];
-            if (shouldReply && [_delegate respondsToSelector:@selector(messageBubbleTableViewCellRequestedReply:)]) {
-                [_delegate messageBubbleTableViewCellRequestedReply:self];
-            }
-            break;
-        }
-        default:
-            break;
+    if (pan.state == UIGestureRecognizerStateBegan) { _replyThresholdCrossed = NO; return; }
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        CGFloat tx = MAX(0.0, [pan translationInView:_bubbleView].x), d = tx <= 48.0 ? tx * 0.85 : 40.8 + (tx - 48.0) * 0.22;
+        [_bubbleView setReplySwipeOffset:MIN(68.0, d)];
+        if (d >= 42.0 && !_replyThresholdCrossed) { _replyThresholdCrossed = YES; [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred]; }
+        else if (d < 36.0) _replyThresholdCrossed = NO;
+    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        BOOL reply = _replyThresholdCrossed && pan.state == UIGestureRecognizerStateEnded; _replyThresholdCrossed = NO;
+        [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ [self->_bubbleView setReplySwipeOffset:0.0]; } completion:nil];
+        if (reply && [self.delegate respondsToSelector:@selector(messageBubbleTableViewCellRequestedReply:)]) [self.delegate messageBubbleTableViewCellRequestedReply:self];
     }
 }
-
-- (void)applyConfiguration:(MUMessageCellConfiguration *)config animateTailMorph:(BOOL)animateTail {
-    [_bubbleView applyConfiguration:config animateTailMorph:animateTail];
-}
-
-- (void)updateViewportGradientInScrollView:(UIScrollView *)scrollView {
-    if (!scrollView || CGRectIsEmpty(scrollView.bounds)) return;
-    CGRect cellInScroll = [self convertRect:self.bounds toView:scrollView];
-    CGFloat visibleTop = scrollView.contentOffset.y + scrollView.adjustedContentInset.top;
-    CGFloat visibleH = MAX(1.0, scrollView.bounds.size.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom);
-    CGFloat rawProgress = (CGRectGetMidY(cellInScroll) - visibleTop) / visibleH;
-    CGFloat quantized = round(MIN(1.0, MAX(0.0, rawProgress)) * 32.0) / 32.0;
-    UIColor *gradColor = [MUMessageBubbleTableViewCell outgoingBubbleColorAtViewportProgress:quantized traitCollection:self.traitCollection];
-    [_bubbleView setViewportOutgoingColor:gradColor];
-}
-
-- (void)setSenderIsSpeaking:(BOOL)speaking animated:(BOOL)animated { [_bubbleView setSenderIsSpeaking:speaking animated:animated]; }
-- (void)setFlightContentHidden:(BOOL)hidden { [_bubbleView setFlightContentHidden:hidden]; }
+- (void)applyConfiguration:(MUMessageCellConfiguration *)c animateTailMorph:(BOOL)a { [_bubbleView applyConfiguration:c animateTailMorph:a]; }
+- (void)updateViewportGradientInScrollView:(UIScrollView *)s { [_bubbleView updateViewportGradientInScrollView:s]; }
+- (void)setSenderIsSpeaking:(BOOL)s animated:(BOOL)a { [_bubbleView setSenderIsSpeaking:s animated:a]; }
+- (void)setFlightContentHidden:(BOOL)h { [_bubbleView setFlightContentHidden:h]; }
 - (BOOL)isFlightContentHidden { return [_bubbleView isFlightContentHidden]; }
 - (BOOL)isInvisibleInkRevealed { return [_bubbleView isInvisibleInkRevealed]; }
-- (void)revealInvisibleInkAtPoint:(CGPoint)pointInCell animated:(BOOL)animated {
-    CGPoint pt = [self convertPoint:pointInCell toView:_bubbleView];
-    [_bubbleView revealInvisibleInkAtPoint:pt animated:animated];
-}
-- (void)playBubbleEffect:(NSString *)effectIdentifier { [_bubbleView playBubbleEffect:effectIdentifier]; }
-
-- (void)setDelegate:(id<MUMessageBubbleTableViewCellDelegate>)delegate { _delegate = delegate; }
-- (id<MUMessageBubbleTableViewCellDelegate>)delegate { return _delegate; }
-
-- (CGRect)textBubbleBackgroundFrameInView:(UIView *)targetView {
-    [self layoutIfNeeded];
-    [_bubbleView layoutIfNeeded];
-    return [_bubbleView textBubbleBackgroundFrameInView:targetView];
-}
-
+- (void)revealInvisibleInkAtPoint:(CGPoint)pt animated:(BOOL)a { [_bubbleView revealInvisibleInkAtPoint:[self convertPoint:pt toView:_bubbleView] animated:a]; }
+- (void)playBubbleEffect:(NSString *)e { [_bubbleView playBubbleEffect:e]; }
+- (CGRect)textBubbleBackgroundFrameInView:(UIView *)v { [self layoutIfNeeded]; [_bubbleView layoutIfNeeded]; return [_bubbleView textBubbleBackgroundFrameInView:v]; }
 - (BOOL)isJumboEmojiBubble { return [_bubbleView isJumboEmojiBubble]; }
 - (UIView *)extractClusterContainerForFlightTransition { return [_bubbleView extractClusterContainerForFlightTransition]; }
 - (void)restoreExtractedClusterContainer { [_bubbleView restoreExtractedClusterContainer]; }
-- (void)animateExtractedMorphFromCapsuleSize:(CGSize)capsuleSize
-                     composerContentSnapshot:(UIView *)composerContentSnapshot
-                          textFrameInCapsule:(CGRect)textFrameInCapsule
-                            initialFillColor:(UIColor *)initialFillColor
-                          horizontalDuration:(CFTimeInterval)horizontalDuration
-                            verticalDuration:(CFTimeInterval)verticalDuration {
-    [_bubbleView animateExtractedMorphFromCapsuleSize:capsuleSize
-                              composerContentSnapshot:composerContentSnapshot
-                                   textFrameInCapsule:textFrameInCapsule
-                                     initialFillColor:initialFillColor
-                                   horizontalDuration:horizontalDuration
-                                     verticalDuration:verticalDuration];
-}
-
+- (void)animateExtractedMorphFromCapsuleSize:(CGSize)s composerContentSnapshot:(UIView *)snap textFrameInCapsule:(CGRect)tf initialFillColor:(UIColor *)c horizontalDuration:(CFTimeInterval)hd verticalDuration:(CFTimeInterval)vd { [_bubbleView animateExtractedMorphFromCapsuleSize:s composerContentSnapshot:snap textFrameInCapsule:tf initialFillColor:c horizontalDuration:hd verticalDuration:vd]; }
 - (BOOL)isEditMenuVisible { return [_bubbleView isEditMenuVisible]; }
 - (void)dismissEditMenu { [_bubbleView dismissEditMenu]; }
-- (void)setSelected:(BOOL)value { [_bubbleView setSelected:value]; }
+- (void)setSelected:(BOOL)v { [_bubbleView setSelected:v]; }
 - (BOOL)isSelected { return [_bubbleView isSelected]; }
-
 @end

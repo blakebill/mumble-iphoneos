@@ -1,4 +1,4 @@
-#import "MLInternal.hpp"
+#import "MLInternal.h"
 #import <objc/runtime.h>
 #include <atomic>
 #include <cassert>

@@ -54,7 +54,7 @@ xcodebuild -project Mumble.xcodeproj -scheme Mumble -configuration Debug \
 Run against a booted Duo Simulator, specifying its identifier when more than one Simulator is booted:
 
 ```sh
-MU_TEST_DEVICE="<Duo Simulator identifier>" bash Scripts/test-duo-layout.sh \
+MU_TEST_DEVICE="<Duo Simulator identifier>" bash Scripts/test.sh simulator duo \
   /tmp/mumble-duo-sim/Build/Products/Debug-iphonesimulator/Mumble.app
 ```
 

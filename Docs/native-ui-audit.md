@@ -18,7 +18,7 @@ This audit covers Home, Settings, public/favourite/LAN server lists, the channel
 | Voice detection / Sidetone | Native progress bars, status text, and full-width sliders replace custom colored backgrounds and narrow accessory sliders. |
 | Unread messages / navigation | Native segmented-control text displays unread counts. Navigation uses `UIBarButtonItem`, replacing a custom 32 pt close button. |
 | Errors / menus | Native alerts, button menus, and action sheets. Errors no longer disappear after only 0.3 seconds; iPad sheets have presentation anchors. |
-| Legal | Native `WKWebView` with safe-area constraints, system fonts, wrapping content, and light/dark colors replaces small text on a black background. |
+| Legal | Native `UITextView` with safe-area constraints, Dynamic Type system/monospaced fonts, link detection, wrapping content, and light/dark colors replaces small text on a black background and removes the `WebKit` dependency. |
 
 Message-bubble outlines remain app-drawn vector masks. UIKit provides text display, selection, list scrolling, and menu interaction. The app still manages channel-tree data, voice state, and the messaging protocol; no private Apple APIs are used.
 
@@ -134,7 +134,7 @@ Validation entry points:
 
 ```sh
 xcodebuild -project Mumble.xcodeproj -scheme Mumble -configuration Debug -sdk iphonesimulator -derivedDataPath /tmp/mumble-onboarding-test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- PRODUCT_BUNDLE_IDENTIFIER=com.rubycore.mumble.audio-lifecycle-tests build
-bash Scripts/test-ui-interface.sh /tmp/mumble-onboarding-test/Build/Products/Debug-iphonesimulator/Mumble.app
+bash Scripts/test.sh simulator interface /tmp/mumble-onboarding-test/Build/Products/Debug-iphonesimulator/Mumble.app
 ```
 
 ## Fixed bottom glass actions in setup (2026-10-14)

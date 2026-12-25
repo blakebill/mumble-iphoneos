@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "MLClient.h"
+#include "../../Dependencies/libmumble/include/mumble/Opus.hpp"
 #include <atomic>
 #include <algorithm>
 // Exercise the legacy interruption compatibility path even on the iOS 27 test host.
@@ -36,6 +37,9 @@
 - (NSDictionary *)copyAudioEncoderDebugInfo;
 - (void)setBandwidthLimit:(uint32_t)bandwidth;
 - (void)setNetworkPacketLossPercent:(int)percent;
+- (void)setUserVolume:(float)volume session:(NSUInteger)session connection:(MLConnection *)connection;
+- (void)setUserPositionX:(float)x y:(float)y z:(float)z active:(BOOL)active session:(NSUInteger)session connection:(MLConnection *)connection;
+- (void)handleMutedSpeechActivityEvent:(AVAudioVoiceProcessingSpeechActivityEvent)event;
 @end
 
 @interface MLServerModel (SpeakingTests)
@@ -233,11 +237,15 @@ static BOOL CaptureNeeded(MLAudio *audio) {
 @interface MLTestVoiceInput : NSObject
 @property(nonatomic) BOOL enabled, failEnable, voiceProcessingBypassed, voiceProcessingAGCEnabled;
 @property(nonatomic) AVAudioVoiceProcessingOtherAudioDuckingConfiguration voiceProcessingOtherAudioDuckingConfiguration;
+@property(nonatomic,copy) void (^mutedSpeechListener)(AVAudioVoiceProcessingSpeechActivityEvent);
 @end
 @implementation MLTestVoiceInput
 - (BOOL)setVoiceProcessingEnabled:(BOOL)enabled error:(NSError **)error {
     if (self.failEnable) { if (error) *error=[NSError errorWithDomain:@"Test" code:9 userInfo:nil]; return NO; }
     self.enabled=enabled; return YES;
+}
+- (BOOL)setMutedSpeechActivityEventListener:(void (^)(AVAudioVoiceProcessingSpeechActivityEvent))listenerBlock {
+    self.mutedSpeechListener=[listenerBlock copy]; return YES;
 }
 @end
 @interface MLTestCaptureConnection : NSObject
@@ -259,8 +267,12 @@ static BOOL CaptureNeeded(MLAudio *audio) {
 @interface MLTestPlaybackPlayer : NSObject
 @property(nonatomic,strong) NSMutableArray<NSNumber *> *callbackTypes;
 @property(nonatomic,strong) NSMutableArray<NSNumber *> *frameLengths;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *channelCounts;
 @property(nonatomic,strong) NSMutableArray<NSNumber *> *firstSamples;
 @property(nonatomic,strong) NSMutableArray<NSNumber *> *lastSamples;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *peakCh0;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *peakCh1;
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *maxChannelDiff;
 @property(nonatomic) NSUInteger stopCount;
 @property(nonatomic) NSUInteger playCount;
 @end
@@ -269,8 +281,12 @@ static BOOL CaptureNeeded(MLAudio *audio) {
     if ((self=[super init])) {
         _callbackTypes=[NSMutableArray array];
         _frameLengths=[NSMutableArray array];
+        _channelCounts=[NSMutableArray array];
         _firstSamples=[NSMutableArray array];
         _lastSamples=[NSMutableArray array];
+        _peakCh0=[NSMutableArray array];
+        _peakCh1=[NSMutableArray array];
+        _maxChannelDiff=[NSMutableArray array];
     }
     return self;
 }
@@ -280,12 +296,30 @@ static BOOL CaptureNeeded(MLAudio *audio) {
     (void)completionHandler;
     [_callbackTypes addObject:@((NSInteger)callbackType)];
     [_frameLengths addObject:@(buffer.frameLength)];
+    [_channelCounts addObject:@(buffer.format.channelCount)];
     if (buffer.frameLength && buffer.floatChannelData && buffer.floatChannelData[0]) {
         [_firstSamples addObject:@(buffer.floatChannelData[0][0])];
         [_lastSamples addObject:@(buffer.floatChannelData[0][buffer.frameLength - 1])];
+        float p0=0.f, p1=0.f, diff=0.f;
+        BOOL hasCh1=buffer.format.channelCount>=2 && buffer.floatChannelData[1]!=NULL;
+        for (AVAudioFrameCount i=0;i<buffer.frameLength;++i) {
+            float l=buffer.floatChannelData[0][i];
+            p0=std::max(p0,fabsf(l));
+            if (hasCh1) {
+                float r=buffer.floatChannelData[1][i];
+                p1=std::max(p1,fabsf(r));
+                diff=std::max(diff,fabsf(l-r));
+            }
+        }
+        [_peakCh0 addObject:@(p0)];
+        [_peakCh1 addObject:@(p1)];
+        [_maxChannelDiff addObject:@(diff)];
     } else {
         [_firstSamples addObject:@0.0f];
         [_lastSamples addObject:@0.0f];
+        [_peakCh0 addObject:@0.0f];
+        [_peakCh1 addObject:@0.0f];
+        [_maxChannelDiff addObject:@0.0f];
     }
 }
 @end
@@ -1136,6 +1170,78 @@ static void StudioQualityTests(Class lifecycleTestClass) {
           @"Server bandwidth clamp never switched Opus to VOIP after the utterance-boundary reset");
     [appAudio stop]; Wait(^BOOL{return ![appAudio isChangingEngine];});
     Record(@"Opus application switches deferred to the next encoder reset instead of being silently lost");
+
+    // 11. Stereo 2-channel Opus music decoding, per-user 0%-200% volume with soft limiting,
+    // 3D positional audio state, and native muted-speech reminder notification with debounce.
+    mumble::Opus::Encoder stereoEnc(2);
+    Check(stereoEnc.init(48000, mumble::Opus::Encoder::Preset::Audio) == mumble::Code::Success,@"Failed to create 2-channel test Opus encoder");
+    NSMutableArray<NSData *> *stereoFrames=[NSMutableArray array];
+    float interleaved[960*2]; std::byte encoded[4000];
+    for (int p=0;p<6;++p) {
+        for (int i=0;i<960;++i) {
+            float t=(float)(p*960+i)/48000.f;
+            interleaved[i*2]=0.45f*sinf(2.f*(float)M_PI*440.f*t);
+            interleaved[i*2+1]=-0.25f*cosf(2.f*(float)M_PI*880.f*t);
+        }
+        auto packet=stereoEnc(mumble::BufView(encoded,sizeof(encoded)),mumble::Opus::FloatViewConst(interleaved,960*2));
+        Check(!packet.empty(),@"Failed to encode stereo Opus test frame");
+        [stereoFrames addObject:[NSData dataWithBytes:packet.data() length:packet.size()]];
+    }
+
+    MLAudio *spAudio=[NSClassFromString(@"MLAudio") new];
+    MLConnection *spConn=[MLConnection new];
+    [spAudio setMainConnectionForAudio:spConn]; [spAudio copyAudioOutputMixerDebugInfo];
+    [spAudio setValue:format forKey:@"_format"];
+    id spPB=[NSClassFromString(@"MLPlayback") new];
+    MLTestPlaybackPlayer *spPlayer=[MLTestPlaybackPlayer new];
+    [spPB setValue:spPlayer forKey:@"player"];
+    [spAudio valueForKey:@"_players"][@8]=spPB;
+    for (NSUInteger p=0;p<4;++p) [spAudio playOpusFrame:stereoFrames[p] session:8 sequence:p*2 terminator:NO];
+    Check(spPlayer.channelCounts.lastObject.unsignedIntValue==2 &&
+          spPlayer.peakCh0.lastObject.floatValue>0.2f &&
+          spPlayer.peakCh1.lastObject.floatValue>0.1f &&
+          spPlayer.maxChannelDiff.lastObject.floatValue>0.2f,
+          @"Stereo Opus packets did not decode into distinct 2-channel L/R buffers");
+
+    // Per-user volume 0%-200% (soft-limited) and 3D positional audio update
+    [spAudio setUserVolume:0.5f session:8 connection:spConn];
+    [spAudio setUserPositionX:1.5f y:0.2f z:3.0f active:YES session:8 connection:spConn];
+    [spAudio playOpusFrame:stereoFrames[4] session:8 sequence:8 terminator:NO];
+    float halfPeak=spPlayer.peakCh0.lastObject.floatValue;
+    [spAudio setUserVolume:2.0f session:8 connection:spConn];
+    [spAudio playOpusFrame:stereoFrames[5] session:8 sequence:10 terminator:NO];
+    float boostPeak=spPlayer.peakCh0.lastObject.floatValue;
+    Check(halfPeak<0.30f && boostPeak>halfPeak*2.0f && boostPeak<0.995f,
+          @"Per-user 0%-200% volume scaling or soft limiter failed");
+
+    // Auto-switch back to mono when a 1-channel Opus packet arrives
+    [spAudio playOpusFrame:srcConn.frames[0] session:8 sequence:12 terminator:NO];
+    Check(spPlayer.channelCounts.lastObject.unsignedIntValue==1,@"Playback failed to switch back to 1-channel mono Opus");
+
+    // Native muted speech activity listener registration, notification & debounce reset
+    MLTestVoiceInput *muteInput=[MLTestVoiceInput new];
+    MLAudioSettings vpioSettings; [spAudio readAudioSettings:&vpioSettings];
+    vpioSettings.enablePreprocessor=YES;
+    Check([spAudio configureVoiceProcessingForInput:(AVAudioInputNode *)muteInput settings:vpioSettings error:nil] && muteInput.mutedSpeechListener!=nil,
+          @"Voice processing setup did not register native muted speech activity listener");
+    __block NSUInteger mutedSpeechNotices=0;
+    id noticeTok=[NSNotificationCenter.defaultCenter addObserverForName:MLAudioMutedSpeechDetectedNotification object:spAudio queue:nil usingBlock:^(NSNotification *n){ ++mutedSpeechNotices; }];
+    Ivar runIvar=class_getInstanceVariable(MLAudio.class,"_running");
+    reinterpret_cast<std::atomic_bool *>(reinterpret_cast<uint8_t *>((__bridge void *)spAudio)+ivar_getOffset(runIvar))->store(true);
+    [spAudio setLocalMuted:YES deafened:NO];
+    muteInput.mutedSpeechListener(AVAudioVoiceProcessingSpeechActivityStarted);
+    muteInput.mutedSpeechListener(AVAudioVoiceProcessingSpeechActivityStarted); // Debounced within 15s
+    Wait(^BOOL{return mutedSpeechNotices==1;});
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+    Check(mutedSpeechNotices==1,@"Muted speech reminder fired multiple times within debounce window");
+    [spAudio setLocalMuted:NO deafened:NO];
+    [spAudio setLocalMuted:YES deafened:NO];
+    muteInput.mutedSpeechListener(AVAudioVoiceProcessingSpeechActivityStarted); // Re-armed after unmute/re-mute
+    Wait(^BOOL{return mutedSpeechNotices==2;});
+    [NSNotificationCenter.defaultCenter removeObserver:noticeTok];
+    reinterpret_cast<std::atomic_bool *>(reinterpret_cast<uint8_t *>((__bridge void *)spAudio)+ivar_getOffset(runIvar))->store(false);
+    [spAudio stop]; Wait(^BOOL{return ![spAudio isChangingEngine];});
+    Record(@"stereo Opus decoding, per-user 0%-200% volume, 3D positional audio, and native muted speech detection");
 }
 static void SpeakingIndicatorTests(void) {
     MLServerModel *model=[[MLServerModel alloc] initWithConnection:nil];

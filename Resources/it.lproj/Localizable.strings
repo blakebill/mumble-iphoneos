@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Cancellazione dell’eco hardware: Inattiva (cuffie consigliate)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Cancellazione dell’eco hardware: Disponibile sull’altoparlante integrato";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Cancellazione dell’eco hardware: Non disponibile su questo dispositivo (cuffie consigliate)";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "Volume utente";
+"Reset" = "Reimposta";
+"Local Mute" = "Silenzia localmente";
+"View Comment" = "Mostra commento";
+"View Avatar" = "Mostra avatar";
+"You are muted — tap to unmute" = "Microfono disattivato — tocca per attivare";

@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0E9B09F2304DCCE300682498 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0E9B09E9304DCCE300682498 /* WebKit.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 		0EEEF3B42DF1E5450042C0A8 /* libFMDB-IOS.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 0EEEF35C2DF1DC6D0042C0A8 /* libFMDB-IOS.a */; };
 		0EF3A4672DC2573900028454 /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2861C2AD116BE9B5002B8514 /* AudioToolbox.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 		1D60589B0D05DD56006BFB54 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 29B97316FDCFA39411CA2CEA /* main.m */; };
@@ -51,8 +50,7 @@
 		28BE998818CFCDE600910551 /* MUServerTableViewCell.m in Sources */ = {isa = PBXBuildFile; fileRef = 28BE998718CFCDE600910551 /* MUServerTableViewCell.m */; };
 		28BF81D2139AFFD50078B722 /* MUCertificateDiskImportViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 28BF81D1139AFFD50078B722 /* MUCertificateDiskImportViewController.m */; };
 		28C6EF0A11BBF38100E426C8 /* MUCountryServerListController.m in Sources */ = {isa = PBXBuildFile; fileRef = 28C6EF0911BBF38100E426C8 /* MUCountryServerListController.m */; };
-		28DC1C8313DE596B0037CDC2 /* Legal.html in Resources */ = {isa = PBXBuildFile; fileRef = 28DC1C3A13DE596B0037CDC2 /* Legal.html */; };
-		A17E5D010000000100A17E01 /* TextSpeckle.png in Resources */ = {isa = PBXBuildFile; fileRef = A17E5D020000000100A17E01 /* TextSpeckle.png */; };
+		28DC1C8313DE596B0037CDC2 /* Legal.txt in Resources */ = {isa = PBXBuildFile; fileRef = 28DC1C3A13DE596B0037CDC2 /* Legal.txt */; };
 		28EF155D14D8738C008A35A4 /* MUMessagesDatabase.m in Sources */ = {isa = PBXBuildFile; fileRef = 28EF155C14D8738C008A35A4 /* MUMessagesDatabase.m */; };
 		28F019911364585C00E402F6 /* MUServerCell.m in Sources */ = {isa = PBXBuildFile; fileRef = 28F019901364585B00E402F6 /* MUServerCell.m */; };
 		28F04B2214898A7100C90909 /* MUAdvancedAudioPreferencesViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 28F04B2114898A7100C90909 /* MUAdvancedAudioPreferencesViewController.m */; };
@@ -67,6 +65,7 @@
 		A15000000000000000000003 /* MUAppMenuViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A15000000000000000000002 /* MUAppMenuViewController.m */; };
 		A15000000000000000000013 /* MUAboutViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A15000000000000000000012 /* MUAboutViewController.m */; };
 		A15000000000000000000023 /* MUOnboardingViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A15000000000000000000022 /* MUOnboardingViewController.m */; };
+		A17E5D010000000100A17E01 /* TextSpeckle.png in Resources */ = {isa = PBXBuildFile; fileRef = A17E5D020000000100A17E01 /* TextSpeckle.png */; };
 		A18E5C010000000100A18E01 /* MUSceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = A18E5C030000000100A18E01 /* MUSceneDelegate.m */; };
 		A18E5C040000000100A18E01 /* Source/PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A18E5C050000000100A18E01 /* Source/PrivacyInfo.xcprivacy */; };
 		A1B2C3D40000000000000068 /* MLModels.mm in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000004 /* MLModels.mm */; };
@@ -77,14 +76,9 @@
 		A1B2C3D400000000000000C9 /* Dependencies/Generated/libmumble.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000000000C8 /* Dependencies/Generated/libmumble.xcframework */; };
 		A1C0F0000000000000000001 /* Resources/AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1C0F0000000000000000002 /* Resources/AppIcon.icon */; };
 		A51D8C993C49B1AAABC5F2AC /* MUCredentialStore.m in Sources */ = {isa = PBXBuildFile; fileRef = 88231565FB357F7CC4EE5B28 /* MUCredentialStore.m */; };
-		B1C2D3E40000000000000101 /* MUCallActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000001 /* MUCallActivityController.swift */; };
-		B1C2D3E40000000000000102 /* MUCallActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */; };
-		B1C2D3E40000000000000103 /* MUCallControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000003 /* MUCallControlIntents.swift */; };
-		B1C2D3E40000000000000104 /* MUCallActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */; };
-		B1C2D3E40000000000000105 /* MUCallControlIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000003 /* MUCallControlIntents.swift */; };
-		B1C2D3E40000000000000106 /* MUCallLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000004 /* MUCallLiveActivityWidget.swift */; };
-		B1C2D3E40000000000000107 /* MUCallControlWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000005 /* MUCallControlWidgets.swift */; };
-		B1C2D3E40000000000000108 /* MumbleWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000006 /* MumbleWidgetsBundle.swift */; };
+		B1C2D3E40000000000000101 /* MUCallActivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000001 /* MUCallActivityBridge.swift */; };
+		B1C2D3E40000000000000104 /* MUCallActivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000001 /* MUCallActivityBridge.swift */; };
+		B1C2D3E40000000000000106 /* MumbleWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000004 /* MumbleWidgets.swift */; };
 		B1C2D3E40000000000000109 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 280256361510D70D00178B08 /* Localizable.strings */; };
 		B1C2D3E40000000000000110 /* MumbleWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B1C2D3E40000000000000010 /* MumbleWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -182,7 +176,6 @@
 		0A7400A23453F15884B2FF7D /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
 		0BAABAA8162B275B56730EB7 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = Resources/ru.lproj/InfoPlist.strings; sourceTree = SOURCE_ROOT; };
 		0C8CA109A4FDA140EEB761F4 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "Resources/pt-BR.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
-		0E9B09E9304DCCE300682498 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		0EA3B0742DC3A75E00A69F03 /* fmdb.xcodeproj */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.pb-project"; name = fmdb.xcodeproj; path = Dependencies/fmdb/fmdb.xcodeproj; sourceTree = "<group>"; };
 		165F97981E3224DE9131E02D /* it */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = it; path = Resources/it.lproj/Localizable.strings; sourceTree = SOURCE_ROOT; };
 		1D30AB110D05D00D00671497 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -270,8 +263,7 @@
 		28BF81D0139AFFD50078B722 /* MUCertificateDiskImportViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MUCertificateDiskImportViewController.h; sourceTree = "<group>"; };
 		28BF81D1139AFFD50078B722 /* MUCertificateDiskImportViewController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUCertificateDiskImportViewController.m; sourceTree = "<group>"; };
 		28C6EF0911BBF38100E426C8 /* MUCountryServerListController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUCountryServerListController.m; sourceTree = "<group>"; };
-		28DC1C3A13DE596B0037CDC2 /* Legal.html */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.html; name = Legal.html; path = Resources/Legal.html; sourceTree = "<group>"; };
-		A17E5D020000000100A17E01 /* TextSpeckle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = TextSpeckle.png; path = Resources/TextSpeckle.png; sourceTree = "<group>"; };
+		28DC1C3A13DE596B0037CDC2 /* Legal.txt */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = Legal.txt; path = Resources/Legal.txt; sourceTree = "<group>"; };
 		28DC1C4913DE596B0037CDC2 /* README */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = README; path = Resources/README; sourceTree = "<group>"; };
 		28EF155B14D8738C008A35A4 /* MUMessagesDatabase.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MUMessagesDatabase.h; sourceTree = "<group>"; };
 		28EF155C14D8738C008A35A4 /* MUMessagesDatabase.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUMessagesDatabase.m; sourceTree = "<group>"; };
@@ -312,12 +304,13 @@
 		A15000000000000000000012 /* MUAboutViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MUAboutViewController.m; sourceTree = "<group>"; };
 		A15000000000000000000021 /* MUOnboardingViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MUOnboardingViewController.h; sourceTree = "<group>"; };
 		A15000000000000000000022 /* MUOnboardingViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MUOnboardingViewController.m; sourceTree = "<group>"; };
+		A17E5D020000000100A17E01 /* TextSpeckle.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = TextSpeckle.png; path = Resources/TextSpeckle.png; sourceTree = "<group>"; };
 		A18E5C020000000100A18E01 /* MUSceneDelegate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MUSceneDelegate.h; sourceTree = "<group>"; };
 		A18E5C030000000100A18E01 /* MUSceneDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MUSceneDelegate.m; sourceTree = "<group>"; };
 		A18E5C050000000100A18E01 /* Source/PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Source/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A1B2C3D40000000000000001 /* MLClient.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLClient.h; sourceTree = "<group>"; };
-		A1B2C3D40000000000000002 /* MLInternal.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = MLInternal.hpp; sourceTree = "<group>"; };
-		A1B2C3D40000000000000003 /* MLVoiceCrypt.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; path = MLVoiceCrypt.hpp; sourceTree = "<group>"; };
+		A1B2C3D40000000000000002 /* MLInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLInternal.h; sourceTree = "<group>"; };
+		A1B2C3D40000000000000003 /* MLVoiceCrypt.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MLVoiceCrypt.h; sourceTree = "<group>"; };
 		A1B2C3D40000000000000004 /* MLModels.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLModels.mm; sourceTree = "<group>"; };
 		A1B2C3D40000000000000005 /* MLCertificate.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLCertificate.mm; sourceTree = "<group>"; };
 		A1B2C3D40000000000000006 /* MLConnection.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLConnection.mm; sourceTree = "<group>"; };
@@ -325,15 +318,11 @@
 		A1B2C3D40000000000000008 /* MLServerPinger.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MLServerPinger.mm; sourceTree = "<group>"; };
 		A1B2C3D400000000000000C8 /* Dependencies/Generated/libmumble.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Dependencies/Generated/libmumble.xcframework; sourceTree = SOURCE_ROOT; };
 		A1C0F0000000000000000002 /* Resources/AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Resources/AppIcon.icon; sourceTree = SOURCE_ROOT; };
-		B1C2D3E40000000000000001 /* MUCallActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallActivityController.swift; sourceTree = "<group>"; };
-		B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallActivityAttributes.swift; sourceTree = "<group>"; };
-		B1C2D3E40000000000000003 /* MUCallControlIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallControlIntents.swift; sourceTree = "<group>"; };
-		B1C2D3E40000000000000004 /* MUCallLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallLiveActivityWidget.swift; sourceTree = "<group>"; };
-		B1C2D3E40000000000000005 /* MUCallControlWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallControlWidgets.swift; sourceTree = "<group>"; };
-		B1C2D3E40000000000000006 /* MumbleWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MumbleWidgetsBundle.swift; sourceTree = "<group>"; };
+		A2DA261E901C18BC6DC8E914 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
+		B1C2D3E40000000000000001 /* MUCallActivityBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MUCallActivityBridge.swift; sourceTree = "<group>"; };
+		B1C2D3E40000000000000004 /* MumbleWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MumbleWidgets.swift; sourceTree = "<group>"; };
 		B1C2D3E40000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B1C2D3E40000000000000010 /* MumbleWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MumbleWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		A2DA261E901C18BC6DC8E914 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/Localizable.strings"; sourceTree = SOURCE_ROOT; };
 		BB371D2E835F83E2CB063B64 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/InfoPlist.strings"; sourceTree = SOURCE_ROOT; };
 		C0DE20261013000000000001 /* MUInterface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MUInterface.h; sourceTree = "<group>"; };
 		C176B73963FEC92B812B99CB /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = Resources/ko.lproj/InfoPlist.strings; sourceTree = SOURCE_ROOT; };
@@ -350,7 +339,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B2C3D400000000000000C9 /* Dependencies/Generated/libmumble.xcframework in Frameworks */,
-				0E9B09F2304DCCE300682498 /* WebKit.framework in Frameworks */,
 				23760E49BC4540BBA4834FE0 /* Network.framework in Frameworks */,
 				0EF3A4672DC2573900028454 /* AudioToolbox.framework in Frameworks */,
 				0EEEF3B42DF1E5450042C0A8 /* libFMDB-IOS.a in Frameworks */,
@@ -422,7 +410,6 @@
 				28F08364147F369200DC126F /* MUAudioBarViewCell.m */,
 				2822AC0414878AC500E9DB17 /* MUConnectionController.h */,
 				2822AC0514878AC500E9DB17 /* MUConnectionController.m */,
-				B1C2D3E40000000000000001 /* MUCallActivityController.swift */,
 				2879523514BF519A00567430 /* MUMessagesViewController.h */,
 				2879523614BF519A00567430 /* MUMessagesViewController.m */,
 				2879527F14C2504B00567430 /* MUMessageBubbleTableViewCell.h */,
@@ -555,7 +542,7 @@
 				280256361510D70D00178B08 /* Localizable.strings */,
 				69E1F121FF30BD1D7DD51485 /* InfoPlist.strings */,
 				28F0835E147F102F00DC126F /* publist.xml */,
-				28DC1C3A13DE596B0037CDC2 /* Legal.html */,
+				28DC1C3A13DE596B0037CDC2 /* Legal.txt */,
 				A17E5D020000000100A17E01 /* TextSpeckle.png */,
 				28DC1C4913DE596B0037CDC2 /* README */,
 			);
@@ -591,7 +578,6 @@
 		29B97323FDCFA39411CA2CEA /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				0E9B09E9304DCCE300682498 /* WebKit.framework */,
 				ECAB5B25D29742FBAB6BF8C1 /* Network.framework */,
 				2861C2AD116BE9B5002B8514 /* AudioToolbox.framework */,
 				1DF5F4DF0D08C38300B7A737 /* UIKit.framework */,
@@ -604,8 +590,8 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D40000000000000001 /* MLClient.h */,
-				A1B2C3D40000000000000002 /* MLInternal.hpp */,
-				A1B2C3D40000000000000003 /* MLVoiceCrypt.hpp */,
+				A1B2C3D40000000000000002 /* MLInternal.h */,
+				A1B2C3D40000000000000003 /* MLVoiceCrypt.h */,
 				A1B2C3D40000000000000004 /* MLModels.mm */,
 				A1B2C3D40000000000000005 /* MLCertificate.mm */,
 				A1B2C3D40000000000000006 /* MLConnection.mm */,
@@ -619,11 +605,8 @@
 		B1C2D3E40000000000000220 /* Widgets */ = {
 			isa = PBXGroup;
 			children = (
-				B1C2D3E40000000000000002 /* MUCallActivityAttributes.swift */,
-				B1C2D3E40000000000000003 /* MUCallControlIntents.swift */,
-				B1C2D3E40000000000000004 /* MUCallLiveActivityWidget.swift */,
-				B1C2D3E40000000000000005 /* MUCallControlWidgets.swift */,
-				B1C2D3E40000000000000006 /* MumbleWidgetsBundle.swift */,
+				B1C2D3E40000000000000001 /* MUCallActivityBridge.swift */,
+				B1C2D3E40000000000000004 /* MumbleWidgets.swift */,
 				B1C2D3E40000000000000007 /* Info.plist */,
 			);
 			name = Widgets;
@@ -781,7 +764,7 @@
 			files = (
 				A1C0F0000000000000000001 /* Resources/AppIcon.icon in Resources */,
 				A18E5C040000000100A18E01 /* Source/PrivacyInfo.xcprivacy in Resources */,
-				28DC1C8313DE596B0037CDC2 /* Legal.html in Resources */,
+				28DC1C8313DE596B0037CDC2 /* Legal.txt in Resources */,
 				A17E5D010000000100A17E01 /* TextSpeckle.png in Resources */,
 				28F0835F147F102F00DC126F /* publist.xml in Resources */,
 				280256381510D70D00178B08 /* Localizable.strings in Resources */,
@@ -862,9 +845,7 @@
 				2836767D1525053A0015958E /* MUCertificateChainBuilder.m in Sources */,
 				286A3CA0158BB17E00C817D1 /* MUAudioSidetonePreferencesViewController.m in Sources */,
 				285D6B7116BEEFA700F239EB /* MUTextMessageProcessor.m in Sources */,
-				B1C2D3E40000000000000101 /* MUCallActivityController.swift in Sources */,
-				B1C2D3E40000000000000102 /* MUCallActivityAttributes.swift in Sources */,
-				B1C2D3E40000000000000103 /* MUCallControlIntents.swift in Sources */,
+				B1C2D3E40000000000000101 /* MUCallActivityBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -872,11 +853,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B1C2D3E40000000000000104 /* MUCallActivityAttributes.swift in Sources */,
-				B1C2D3E40000000000000105 /* MUCallControlIntents.swift in Sources */,
-				B1C2D3E40000000000000106 /* MUCallLiveActivityWidget.swift in Sources */,
-				B1C2D3E40000000000000107 /* MUCallControlWidgets.swift in Sources */,
-				B1C2D3E40000000000000108 /* MumbleWidgetsBundle.swift in Sources */,
+				B1C2D3E40000000000000104 /* MUCallActivityBridge.swift in Sources */,
+				B1C2D3E40000000000000106 /* MumbleWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

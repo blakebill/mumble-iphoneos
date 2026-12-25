@@ -1,523 +1,151 @@
 #import "MUInterface.h"
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 @import UniformTypeIdentifiers;
-
 #import "MUCertificateViewController.h"
 #import "MUCertificateController.h"
 #import "MUCertificateChainBuilder.h"
-
 #import "MLClient.h"
 
-static const NSUInteger CertificateViewSectionSubject            = 0;
-static const NSUInteger CertificateViewSectionIssuer             = 1;
-static const NSUInteger CertificateViewSectionSHA1Fingerprint    = 2;
-static const NSUInteger CertificateViewSectionSHA256Fingerprint  = 3;
-static const NSUInteger CertificateViewSectionTotal              = 4;
+enum { CertSecSubject, CertSecIssuer, CertSecSHA1, CertSecSHA256, CertSecTotal };
+static NSDateFormatter *MUCertISODateFmt(void) { static NSDateFormatter *f; static dispatch_once_t o; dispatch_once(&o, ^{ f = [NSDateFormatter new]; f.dateFormat = @"yyyy-MM-dd"; }); return f; }
+static void MUAddField(NSMutableArray *a, NSString *k, NSString *v) { if (v) [a addObject:@[k, v]]; }
 
 @interface MUCertificateViewController () <UIDocumentPickerDelegate> {
-    NSURL *_exportDirectoryURL;
-    NSInteger            _curIdx;
-    NSData              *_persistentRef;
-    NSArray             *_certificates;
-    NSArray             *_subjectItems;
-    NSArray             *_issuerItems;
-    NSString            *_certTitle;
-    UIBarButtonItem     *_previousCertificateButton, *_nextCertificateButton;
-    BOOL                 _allowExportAndDelete;
+    NSURL *_exportDirectoryURL; NSInteger _curIdx; NSData *_persistentRef;
+    NSArray *_certificates, *_subjectItems, *_issuerItems; NSString *_certTitle;
+    UIBarButtonItem *_previousCertificateButton, *_nextCertificateButton; BOOL _allowExportAndDelete;
 }
 @end
 
 @implementation MUCertificateViewController
-
-#pragma mark -
-#pragma mark Initialization
-
-- (id) initWithPersistentRef:(NSData *)persistentRef {
+- (id)initWithPersistentRef:(NSData *)persistentRef {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        // Try to build a chain, if possible.
         NSArray *chains = [MUCertificateChainBuilder buildChainFromPersistentRef:persistentRef];
-        NSMutableArray *certificates = [[NSMutableArray alloc] initWithCapacity:[chains count]];
-        MLCertificate *leaf = [MUCertificateController certificateWithPersistentRef:persistentRef];
-        if (leaf) [certificates addObject:leaf];
-        for (NSUInteger i = 1; i < [chains count]; i++) {
-            SecCertificateRef secCert = (__bridge SecCertificateRef)[chains objectAtIndex:i];
-            NSData *certData = CFBridgingRelease(SecCertificateCopyData(secCert));
-            MLCertificate *extra = [MLCertificate certificateWithCertificate:certData privateKey:nil];
-            if (extra) [certificates addObject:extra];
+        NSMutableArray *certs = [NSMutableArray arrayWithCapacity:chains.count];
+        MLCertificate *leaf = [MUCertificateController certificateWithPersistentRef:persistentRef]; if (leaf) [certs addObject:leaf];
+        for (NSUInteger i = 1; i < chains.count; i++) {
+            MLCertificate *ex = [MLCertificate certificateWithCertificate:CFBridgingRelease(SecCertificateCopyData((__bridge SecCertificateRef)chains[i])) privateKey:nil];
+            if (ex) [certs addObject:ex];
         }
-        _certificates = certificates;
-        _allowExportAndDelete = YES;
-        _curIdx = 0;
-        _persistentRef = persistentRef;
+        _certificates = certs; _allowExportAndDelete = YES; _persistentRef = persistentRef;
     }
     return self;
 }
-
-- (id) initWithCertificate:(MLCertificate *)cert {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _certificates = cert ? @[cert] : @[];
-        _curIdx = 0;
-    }
-    return self;
-}
-
-- (id) initWithCertificates:(NSArray *)cert {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _certificates = cert ? [cert copy] : @[];
-        _curIdx = 0;
-    }
-    return self;
-}
-
-- (void) dealloc {
-    [self clearTemporaryExport];
-
-}
-
-- (void) viewDidLoad {
-    [super viewDidLoad];
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    [self setTitle:_certTitle];
-
-    [[self tableView] setRowHeight:UITableViewAutomaticDimension];
-    [[self tableView] setEstimatedRowHeight:44.0f];
-    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
-}
-
-- (void) viewWillAppear:(BOOL)animated {
+- (id)initWithCertificate:(MLCertificate *)cert { return [self initWithCertificates:cert ? @[cert] : @[]]; }
+- (id)initWithCertificates:(NSArray *)cert { if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) _certificates = cert ? [cert copy] : @[]; return self; }
+- (void)dealloc { [self clearTemporaryExport]; }
+- (void)viewDidLoad { [super viewDidLoad]; MUConfigureDetailTable(self, _certTitle); self.tableView.estimatedRowHeight = 44; }
+- (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    if (_previousCertificateButton == nil) {
+    if (!_previousCertificateButton) {
         _previousCertificateButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.up"] style:UIBarButtonItemStylePlain target:self action:@selector(previousCertificate:)];
         _nextCertificateButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.down"] style:UIBarButtonItemStylePlain target:self action:@selector(nextCertificate:)];
-        _previousCertificateButton.accessibilityLabel = NSLocalizedString(@"Previous Certificate", nil);
-        _nextCertificateButton.accessibilityLabel = NSLocalizedString(@"Next Certificate", nil);
+        _previousCertificateButton.accessibilityLabel = NSLocalizedString(@"Previous Certificate", nil); _nextCertificateButton.accessibilityLabel = NSLocalizedString(@"Next Certificate", nil);
     }
-
-    self.tableView.backgroundView = nil;
-
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-
-    UIBarButtonItem *actions = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(actionClicked:)];
-    [actions setStyle:UIBarButtonItemStylePlain];
-
-    NSMutableArray *buttons = [NSMutableArray array];
-    // Use navigation bar items directly; wrapping a segmented control or
-    // toolbar adds a second system glass surface inside the navigation bar.
-    if ([_certificates count] > 1) {
-        // UIKit lays out right bar items from the trailing edge inward.
-        [buttons addObject:_nextCertificateButton];
-        [buttons addObject:_previousCertificateButton];
-    }
-    if ([_certificates count] > 0 && _allowExportAndDelete) [buttons addObject:actions];
-    self.navigationItem.rightBarButtonItems = buttons;
-
-    [self updateCertificateDisplay];
+    self.tableView.backgroundView = nil; self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    NSMutableArray *btns = [NSMutableArray array];
+    if (_certificates.count > 1) [btns addObjectsFromArray:@[_nextCertificateButton, _previousCertificateButton]];
+    if (_certificates.count > 0 && _allowExportAndDelete) [btns addObject:[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(actionClicked:)]];
+    self.navigationItem.rightBarButtonItems = btns; [self updateCertificateDisplay];
 }
-
-- (void) showDataForCertificate:(MLCertificate *)cert {
-    NSMutableArray *subject = [[NSMutableArray alloc] init];
-    NSMutableArray *issuer = [[NSMutableArray alloc] init];
-    NSString *str = nil;
-
-    NSString *cn = NSLocalizedString(@"Common Name", @"Common Name (CN) of an X.509 certificate");
-    NSString *org = NSLocalizedString(@"Organization", @"Organization (O) of an X.509 certificate");
-
-    // Subject DN + additional
-
-    str = [cert subjectItem:MLCertificateItemCommonName];
-    if (str) {
-        [subject addObject:[NSArray arrayWithObjects:cn, str, nil]];
-        _certTitle = [str copy];
-    } else {
-        _certTitle = [NSLocalizedString(@"Unknown Certificate",
-                                       @"Title shown when viewing a certificate without a Subject Common Name (CN)") copy];
-    }
-
-    str = [cert subjectItem:MLCertificateItemOrganization];
-    if (str) {
-        [subject addObject:[NSArray arrayWithObjects:org, str, nil]];
-    }
-
-    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-    [dateFormatter setDateFormat:@"yyyy-MM-dd"];
-    NSDate *date = nil;
-
-    date = [cert notBefore];
-    if (date) {
-        str = [dateFormatter stringFromDate:date];
-    } else {
-        str = nil;
-    }
-    if (str) {
-        NSString *notBefore = NSLocalizedString(@"Not Before", @"Not Before date (validity period) of an X.509 certificate");
-        [subject addObject:[NSArray arrayWithObjects:notBefore, str, nil]];
-    }
-
-    date = [cert notAfter];
-    if (date) {
-        str = [dateFormatter stringFromDate:date];
-    } else {
-        str = nil;
-    }
-    if (str) {
-        NSString *notAfter = NSLocalizedString(@"Not After", @"Not After date (validity period) of an X.509 certificate");
-        [subject addObject:[NSArray arrayWithObjects:notAfter, str, nil]];
-    }
-
-    str = [cert emailAddress];
-    if (str) {
-        NSString *emailAddr = NSLocalizedString(@"Email", @"Email address of an X.509 certificate");
-        [subject addObject:[NSArray arrayWithObjects:emailAddr, str, nil]];
-    }
-
-    // Issuer DN
-    str = [cert issuerItem:MLCertificateItemCommonName];
-    if (str)
-        [issuer addObject:[NSArray arrayWithObjects:cn, str, nil]];
-
-    str = [cert issuerItem:MLCertificateItemOrganization];
-    if (str)
-        [issuer addObject:[NSArray arrayWithObjects:org, str, nil]];
-
-    _subjectItems = subject;
-
-    _issuerItems = issuer;
-
-    [self.tableView reloadData];
+- (void)showDataForCertificate:(MLCertificate *)cert {
+    NSMutableArray *sub = [NSMutableArray array], *iss = [NSMutableArray array];
+    NSString *cn = NSLocalizedString(@"Common Name", @"Common Name (CN) of an X.509 certificate"), *org = NSLocalizedString(@"Organization", @"Organization (O) of an X.509 certificate"), *scn = [cert subjectItem:MLCertificateItemCommonName];
+    _certTitle = [scn ?: NSLocalizedString(@"Unknown Certificate", @"Title shown when viewing a certificate without a Subject Common Name (CN)") copy];
+    NSDateFormatter *fmt = MUCertISODateFmt();
+    MUAddField(sub, cn, scn); MUAddField(sub, org, [cert subjectItem:MLCertificateItemOrganization]);
+    MUAddField(sub, NSLocalizedString(@"Not Before", @"Not Before date (validity period) of an X.509 certificate"), cert.notBefore ? [fmt stringFromDate:cert.notBefore] : nil);
+    MUAddField(sub, NSLocalizedString(@"Not After", @"Not After date (validity period) of an X.509 certificate"), cert.notAfter ? [fmt stringFromDate:cert.notAfter] : nil);
+    MUAddField(sub, NSLocalizedString(@"Email", @"Email address of an X.509 certificate"), cert.emailAddress);
+    MUAddField(iss, cn, [cert issuerItem:MLCertificateItemCommonName]); MUAddField(iss, org, [cert issuerItem:MLCertificateItemOrganization]);
+    _subjectItems = sub; _issuerItems = iss; [self.tableView reloadData];
 }
-
-- (void) updateCertificateDisplay {
-    if (_certificates.count == 0) {
-        _subjectItems = @[];
-        _issuerItems = @[];
-        self.navigationItem.title = NSLocalizedString(@"Unknown Certificate", nil);
-        _previousCertificateButton.enabled = NO;
-        _nextCertificateButton.enabled = NO;
-        [self.tableView reloadData];
-        return;
+- (void)updateCertificateDisplay {
+    if (!_certificates.count) {
+        _subjectItems = _issuerItems = @[]; self.navigationItem.title = NSLocalizedString(@"Unknown Certificate", nil);
+        _previousCertificateButton.enabled = _nextCertificateButton.enabled = NO; [self.tableView reloadData]; return;
     }
     if (_curIdx < 0 || (NSUInteger)_curIdx >= _certificates.count) _curIdx = 0;
     [self showDataForCertificate:_certificates[(NSUInteger)_curIdx]];
-
-    NSString *indexFmt = NSLocalizedString(@"%i of %i", @"Title for viewing a certificate chain (1 of 2, etc.)");
-    self.navigationItem.title = [NSString stringWithFormat:indexFmt, (int)(_curIdx + 1), (int)[_certificates count]];
-    _previousCertificateButton.enabled = _curIdx > 0;
-    _nextCertificateButton.enabled = (NSUInteger)(_curIdx + 1) < [_certificates count];
+    self.navigationItem.title = [NSString stringWithFormat:NSLocalizedString(@"%i of %i", @"Title for viewing a certificate chain (1 of 2, etc.)"), (int)(_curIdx + 1), (int)_certificates.count];
+    _previousCertificateButton.enabled = _curIdx > 0; _nextCertificateButton.enabled = (NSUInteger)(_curIdx + 1) < _certificates.count;
 }
-
-#pragma mark -
-#pragma mark Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return CertificateViewSectionTotal;
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return CertSecTotal; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == CertSecSubject ? _subjectItems.count : s == CertSecIssuer ? _issuerItems.count : (s == CertSecSHA1 || s == CertSecSHA256) ? 1 : 0; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
+    NSArray *h = @[NSLocalizedString(@"Subject", @"Subject of an X.509 certificate"), NSLocalizedString(@"Issuer", @"Issuer of an X.509 certificate"), NSLocalizedString(@"SHA1 Fingerprint", @"SHA1 fingerprint of an X.509 certificate"), NSLocalizedString(@"SHA256 Fingerprint", @"SHA256 fingerprint of an X.509 certificate")];
+    return (s >= 0 && s < (NSInteger)h.count) ? h[s] : nil;
 }
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == CertificateViewSectionSubject) {
-        return [_subjectItems count];
-    } else if (section == CertificateViewSectionIssuer) {
-        return [_issuerItems count];
-    } else if (section == CertificateViewSectionSHA1Fingerprint) {
-        return 1;
-    } else if (section == CertificateViewSectionSHA256Fingerprint) {
-        return 1;
-    }
-    return 0;
-}
-
-- (NSString *) tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == CertificateViewSectionSubject) {
-        return NSLocalizedString(@"Subject", @"Subject of an X.509 certificate");
-    } else if (section == CertificateViewSectionIssuer) {
-        return NSLocalizedString(@"Issuer", @"Issuer of an X.509 certificate");
-    } else if (section == CertificateViewSectionSHA1Fingerprint) {
-        return NSLocalizedString(@"SHA1 Fingerprint", @"SHA1 fingerprint of an X.509 certificate");
-    } else if (section == CertificateViewSectionSHA256Fingerprint) {
-        return NSLocalizedString(@"SHA256 Fingerprint", @"SHA256 fingerprint of an X.509 certificate");
-    }
-    return nil;
-}
-
-// Customize the appearance of table view cells.
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"CertificateViewCell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:CellIdentifier];
-        MUConfigureStandardCell(cell);
-    }
-
-    [cell setSelectionStyle:UITableViewCellSelectionStyleNone];
-    [[cell detailTextLabel] setAdjustsFontSizeToFitWidth:NO];
-    cell.textLabel.text = nil;
-    cell.detailTextLabel.text = nil;
-    [cell setBackgroundColor:[UIColor secondarySystemGroupedBackgroundColor]];
-
-    NSUInteger section = [indexPath section];
-    NSUInteger row = [indexPath row];
-    MLCertificate *currentCert = (_curIdx >= 0 && (NSUInteger)_curIdx < _certificates.count) ? _certificates[(NSUInteger)_curIdx] : nil;
-    if (section == CertificateViewSectionSHA1Fingerprint) {
-        NSString *hexDigest = [currentCert hexDigestOfKind:@"sha1"];
-        if ([indexPath row] == 0 && hexDigest.length == 40) {
-            cell.textLabel.text = hexDigest;
-            cell.textLabel.textColor = [UIColor labelColor];
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = MUDequeueStandardCell(tv, @"CertificateViewCell", UITableViewCellStyleValue1);
+    cell.selectionStyle = UITableViewCellSelectionStyleNone; cell.detailTextLabel.adjustsFontSizeToFitWidth = NO;
+    cell.textLabel.text = nil; cell.textLabel.textColor = UIColor.labelColor; cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    MLCertificate *c = (_curIdx >= 0 && (NSUInteger)_curIdx < _certificates.count) ? _certificates[(NSUInteger)_curIdx] : nil;
+    if (ip.section == CertSecSHA1 || ip.section == CertSecSHA256) {
+        BOOL s256 = ip.section == CertSecSHA256; NSString *hex = [c hexDigestOfKind:s256 ? @"sha256" : @"sha1"];
+        if (ip.row == 0 && hex.length == (s256 ? 64 : 40)) {
+            cell.textLabel.text = hex; cell.textLabel.lineBreakMode = NSLineBreakByWordWrapping; cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             cell.textLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightRegular]];
-            cell.textLabel.numberOfLines = 0;
-            cell.textLabel.lineBreakMode = NSLineBreakByWordWrapping;
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        }
-    } else if (section == CertificateViewSectionSHA256Fingerprint) {
-        NSString *hexDigest = [currentCert hexDigestOfKind:@"sha256"];
-        if ([indexPath row] == 0 && hexDigest.length == 64) {
-            cell.textLabel.text = hexDigest;
-            cell.textLabel.textColor = [UIColor labelColor];
-            cell.textLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightRegular]];
-            cell.textLabel.numberOfLines = 0;
-            cell.textLabel.lineBreakMode = NSLineBreakByWordWrapping;
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         }
     } else {
-        NSArray *item = nil;
-        if (section == CertificateViewSectionSubject)
-            item = [_subjectItems objectAtIndex:row];
-        else if (section == CertificateViewSectionIssuer)
-            item = [_issuerItems objectAtIndex:row];
-        cell.textLabel.text = [item objectAtIndex:0];
-        cell.textLabel.textColor = [UIColor labelColor];
-        cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-        cell.textLabel.numberOfLines = 0;
-        cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        cell.detailTextLabel.text = [item objectAtIndex:1];
-        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        NSArray *item = (ip.section == CertSecSubject ? _subjectItems : _issuerItems)[ip.row];
+        cell.textLabel.text = item[0]; cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        cell.detailTextLabel.text = item[1]; cell.detailTextLabel.textColor = UIColor.secondaryLabelColor; cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     }
-    cell.textLabel.adjustsFontForContentSizeCategory = YES;
-    cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
-    cell.detailTextLabel.numberOfLines = 0;
     return cell;
 }
-
-#pragma mark -
-#pragma mark Table view delegate
-
-- (BOOL) canCopyCertificateFieldAtIndexPath:(NSIndexPath *)indexPath {
-    switch (indexPath.section) {
-        case CertificateViewSectionSubject:
-        case CertificateViewSectionIssuer:
-        case CertificateViewSectionSHA1Fingerprint:
-        case CertificateViewSectionSHA256Fingerprint:
-            return YES;
-    }
-    return NO;
-}
-
-- (void) copyCertificateFieldAtIndexPath:(NSIndexPath *)indexPath {
+- (void)copyCertificateFieldAtIndexPath:(NSIndexPath *)ip {
     if (_curIdx < 0 || (NSUInteger)_curIdx >= _certificates.count) return;
-    MLCertificate *cert = _certificates[(NSUInteger)_curIdx];
-    NSString *str = nil;
-    switch (indexPath.section) {
-        case CertificateViewSectionSubject:
-        case CertificateViewSectionIssuer: {
-            NSArray *item = nil;
-            if (indexPath.section == CertificateViewSectionSubject)
-                item = [_subjectItems objectAtIndex:indexPath.row];
-            else if (indexPath.section == CertificateViewSectionIssuer)
-                item = [_issuerItems objectAtIndex:indexPath.row];
-            str = [item objectAtIndex:1];
-            break;
-        }
-        case CertificateViewSectionSHA1Fingerprint:
-            str = [cert hexDigestOfKind:@"sha1"];
-            break;
-        case CertificateViewSectionSHA256Fingerprint:
-            str = [cert hexDigestOfKind:@"sha256"];
-            break;
-    }
-    if (str != nil) {
-        UIPasteboard *pasteboard = [UIPasteboard generalPasteboard];
-        [pasteboard setValue:str forPasteboardType:UTTypeUTF8PlainText.identifier];
-    }
+    MLCertificate *c = _certificates[(NSUInteger)_curIdx];
+    NSString *s = ip.section == CertSecSubject ? _subjectItems[ip.row][1] : ip.section == CertSecIssuer ? _issuerItems[ip.row][1] : [c hexDigestOfKind:ip.section == CertSecSHA1 ? @"sha1" : @"sha256"];
+    if (s) [UIPasteboard.generalPasteboard setValue:s forPasteboardType:UTTypeUTF8PlainText.identifier];
 }
-
-- (UIContextMenuConfiguration *) tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
-    if (![self canCopyCertificateFieldAtIndexPath:indexPath]) {
-        return nil;
-    }
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
-        UIAction *copyAction = [UIAction actionWithTitle:NSLocalizedString(@"Copy", nil) image:nil identifier:nil handler:^(__kindof UIAction *action) {
-            [self copyCertificateFieldAtIndexPath:indexPath];
-        }];
-        return [UIMenu menuWithChildren:@[copyAction]];
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tv contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)ip point:(CGPoint)pt {
+    if (ip.section < CertSecSubject || ip.section > CertSecSHA256) return nil;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *s) {
+        return [UIMenu menuWithChildren:@[MUMakeAction(NSLocalizedString(@"Copy", nil), nil, 0, UIMenuElementStateOff, ^{ [self copyCertificateFieldAtIndexPath:ip]; })]];
     }];
 }
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip { [tv deselectRowAtIndexPath:ip animated:NO]; }
+- (void)previousCertificate:(id)sender { if (_curIdx > 0) { _curIdx--; [self updateCertificateDisplay]; } }
+- (void)nextCertificate:(id)sender { if (_curIdx + 1 < (NSInteger)_certificates.count) { _curIdx++; [self updateCertificateDisplay]; } }
 
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:NO];
-}
-
-- (void)previousCertificate:(id)sender {
-    if (_curIdx <= 0) return;
-    _curIdx--;
-    [self updateCertificateDisplay];
-}
-
-- (void)nextCertificate:(id)sender {
-    if (_curIdx + 1 >= [_certificates count]) return;
-    _curIdx++;
-    [self updateCertificateDisplay];
-}
-
-- (void) actionClicked:(id)sender {
-    NSString *cancel = NSLocalizedString(@"Cancel", nil);
-    NSString *delete = NSLocalizedString(@"Delete", nil);
-    NSString *export = NSLocalizedString(@"Export to iTunes", @"iTunes export button text for certificate chain action sheet");
-
-    UIAlertController *sheetCtrl = [UIAlertController alertControllerWithTitle:nil
-                                                                       message:nil
-                                                                preferredStyle:UIAlertControllerStyleActionSheet];
-    if ([sender isKindOfClass:UIBarButtonItem.class]) {
-        sheetCtrl.popoverPresentationController.sourceItem = sender;
-    } else {
-        sheetCtrl.popoverPresentationController.sourceView = self.view;
-        sheetCtrl.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
-        sheetCtrl.popoverPresentationController.permittedArrowDirections = 0;
-    }
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:cancel
-                                                   style:UIAlertActionStyleCancel
-                                                 handler:nil]];
-
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:delete
-                                                   style:UIAlertActionStyleDestructive
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        NSString *title = NSLocalizedString(@"Delete Certificate Chain", @"Certificate deletion warning title");
-        NSString *msg = NSLocalizedString(@"Are you sure you want to delete this certificate chain?\n\n"
-                                          @"If you don't have a backup, this will permanently remove any rights associated with the certificate chain on any Mumble servers.",
-                                          @"Certificate deletion warning message");
-        NSString *cancel = NSLocalizedString(@"Cancel", nil);
-        NSString *delete = NSLocalizedString(@"Delete", nil);
-
-        UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                           message:msg
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-        [alertCtrl addAction: [UIAlertAction actionWithTitle:cancel
-                                                       style:UIAlertActionStyleCancel
-                                                     handler:nil]];
-
-        [alertCtrl addAction: [UIAlertAction actionWithTitle:delete
-                                                       style:UIAlertActionStyleDestructive
-                                                     handler:^(UIAlertAction * _Nonnull action) {
-                if ([MUCertificateController deleteCertificateWithPersistentRef:self->_persistentRef] == errSecSuccess) {
-                    [MUCertificateController notifyCertificatesChanged];
-                }
-                [self.navigationController popViewControllerAnimated:YES];
-        }]];
-
-        [self presentViewController:alertCtrl animated:YES completion:nil];
-
+- (void)actionClicked:(id)sender {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    MUConfigurePopoverForSender(sheet, self.view, sender);
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Delete", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        MUShowConfirmAlert(self, NSLocalizedString(@"Delete Certificate Chain", @"Certificate deletion warning title"), NSLocalizedString(@"Are you sure you want to delete this certificate chain?\n\nIf you don't have a backup, this will permanently remove any rights associated with the certificate chain on any Mumble servers.", @"Certificate deletion warning message"), NSLocalizedString(@"Cancel", nil), NSLocalizedString(@"Delete", nil), UIAlertActionStyleDestructive, ^{
+            if ([MUCertificateController deleteCertificateWithPersistentRef:self->_persistentRef] == errSecSuccess) [MUCertificateController notifyCertificatesChanged];
+            [self.navigationController popViewControllerAnimated:YES];
+        });
     }]];
-
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:export
-                                                   style:UIAlertActionStyleDefault
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        NSString *title = NSLocalizedString(@"Export Certificate Chain", @"Title for certificate export alert view (with username and password field)");
-        NSString *cancel = NSLocalizedString(@"Cancel", nil);
-        NSString *export = NSLocalizedString(@"Export", nil);
-        NSString *filename = NSLocalizedString(@"Filename", @"Filename text field in certificate export alert view");
-        NSString *password = NSLocalizedString(@"Password (for importing)", @"Password text field in certificate export alert view");
-
-        UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                           message:nil
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-        [alertCtrl addAction: [UIAlertAction actionWithTitle:cancel
-                                                       style:UIAlertActionStyleCancel
-                                                     handler:nil]];
-
-        __weak UIAlertController *weakAlert = alertCtrl;
-        [alertCtrl addAction: [UIAlertAction actionWithTitle:export
-                                                       style:UIAlertActionStyleDefault
-                                                     handler:^(UIAlertAction * _Nonnull action) {
-            NSString *exportFailedTitle = NSLocalizedString(@"Export Failed", @"Title for UIAlertController when a certificate export fails");
-            NSString *cancelButtonText = NSLocalizedString(@"OK", @"Default Cancel button text for UIAlertControllers that are shown when certificate export fails.");
-
-            NSString *password = weakAlert.textFields[1].text;
-            NSData *data = [MLCertificate exportCertificateChainAsPKCS12:self->_certificates withPassword:password];
-            if (data == nil) {
-                NSString *unknownExportErrorMsg = NSLocalizedString(@"Mumble was unable to export the certificate.",
-                                                                    @"Error message shown for a failed export, cause unknown.");
-
-                UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:exportFailedTitle
-                                                                                   message:unknownExportErrorMsg
-                                                                            preferredStyle:UIAlertControllerStyleAlert];
-                [alertCtrl addAction: [UIAlertAction actionWithTitle:cancelButtonText
-                                                               style:UIAlertActionStyleCancel
-                                                             handler:nil]];
-
-                [self presentViewController:alertCtrl animated:YES completion:nil];
-
-                return;
-            }
-
-            NSString *fileName = [weakAlert.textFields.firstObject.text lastPathComponent];
-            if (!fileName.length) fileName = @"Certificate.pkcs12";
-            if ([[fileName pathExtension] isEqualToString:@""]) {
-                fileName = [fileName stringByAppendingPathExtension:@"pkcs12"];
-            }
-
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Export to iTunes", @"iTunes export button text for certificate chain action sheet") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Export Certificate Chain", @"Title for certificate export alert view (with username and password field)") message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+        __weak UIAlertController *wa = alert;
+        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Export", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            NSString *fail = NSLocalizedString(@"Export Failed", @"Title for UIAlertController when a certificate export fails");
+            NSData *data = [MLCertificate exportCertificateChainAsPKCS12:self->_certificates withPassword:wa.textFields[1].text];
+            if (!data) { MUShowSimpleAlert(self, fail, NSLocalizedString(@"Mumble was unable to export the certificate.", @"Error message shown for a failed export, cause unknown.")); return; }
+            NSString *fn = wa.textFields.firstObject.text.lastPathComponent; if (!fn.length) fn = @"Certificate.pkcs12";
+            if (!fn.pathExtension.length) fn = [fn stringByAppendingPathExtension:@"pkcs12"];
             [self clearTemporaryExport];
-            NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
-            NSDictionary *dirAttrs = @{NSFilePosixPermissions: @0700, NSFileProtectionKey: NSFileProtectionCompleteUnlessOpen};
-            [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:dirAttrs error:nil];
-            NSString *pkcs12File = [[folder URLByAppendingPathComponent:fileName] path];
-            NSError *err = nil;
-            if (![data writeToFile:pkcs12File options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUnlessOpen error:&err]) {
-                UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:exportFailedTitle
-                                                                                   message:[err localizedDescription]
-                                                                            preferredStyle:UIAlertControllerStyleAlert];
-                [alertCtrl addAction: [UIAlertAction actionWithTitle:cancelButtonText
-                                                               style:UIAlertActionStyleCancel
-                                                             handler:nil]];
-
-                [self presentViewController:alertCtrl animated:YES completion:nil];
-
-                return;
-            }
-            self->_exportDirectoryURL = folder;
-            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:pkcs12File]] asCopy:YES];
-            picker.delegate = self;
-            void (^presentPicker)(void) = ^{ [self presentViewController:picker animated:YES completion:nil]; };
-            if (self.presentedViewController) [self dismissViewControllerAnimated:YES completion:presentPicker];
-            else presentPicker();
-
+            NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+            [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700, NSFileProtectionKey: NSFileProtectionCompleteUnlessOpen} error:nil];
+            NSString *path = [dir URLByAppendingPathComponent:fn].path; NSError *err = nil;
+            if (![data writeToFile:path options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUnlessOpen error:&err]) { MUShowSimpleAlert(self, fail, err.localizedDescription); return; }
+            self->_exportDirectoryURL = dir;
+            UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:path]] asCopy:YES]; p.delegate = self;
+            void (^show)(void) = ^{ [self presentViewController:p animated:YES completion:nil]; };
+            if (self.presentedViewController) [self dismissViewControllerAnimated:YES completion:show]; else show();
         }]];
-
-        [alertCtrl addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-            [textField setPlaceholder:filename];
-        }];
-
-        [alertCtrl addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-            [textField setSecureTextEntry:YES];
-            [textField setPlaceholder:password];
-        }];
-
-        MUPresentTextFieldAlert(self, alertCtrl);
-
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = NSLocalizedString(@"Filename", @"Filename text field in certificate export alert view"); }];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.secureTextEntry = YES; tf.placeholder = NSLocalizedString(@"Password (for importing)", @"Password text field in certificate export alert view"); }];
+        MUPresentTextFieldAlert(self, alert);
     }]];
-
-    [self presentViewController:sheetCtrl animated:YES completion:nil];
-
+    [self presentViewController:sheet animated:YES completion:nil];
 }
-
-- (void)clearTemporaryExport {
-    if (_exportDirectoryURL) [NSFileManager.defaultManager removeItemAtURL:_exportDirectoryURL error:nil];
-    _exportDirectoryURL = nil;
-}
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { [self clearTemporaryExport]; }
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls { [self clearTemporaryExport]; }
-
+- (void)clearTemporaryExport { if (_exportDirectoryURL) [NSFileManager.defaultManager removeItemAtURL:_exportDirectoryURL error:nil]; _exportDirectoryURL = nil; }
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c { [self clearTemporaryExport]; }
+- (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls { [self clearTemporaryExport]; }
 @end
-

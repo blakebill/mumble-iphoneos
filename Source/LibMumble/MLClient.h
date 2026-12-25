@@ -5,18 +5,15 @@
 @class MLConnection, MLServerModel, MLChannel, MLUser, MLTextMessage, MLCertificate, MLAudio;
 typedef NS_ENUM(NSUInteger, MLTalkState) { MLTalkStatePassive, MLTalkStateTalking, MLTalkStateWhispering, MLTalkStateShouting };
 typedef NS_ENUM(NSUInteger, MLRejectReason) {
-    MLRejectReasonNone, MLRejectReasonWrongVersion, MLRejectReasonInvalidUsername,
-    MLRejectReasonWrongUserPassword, MLRejectReasonWrongServerPassword,
-    MLRejectReasonUsernameInUse, MLRejectReasonServerIsFull, MLRejectReasonNoCertificate,
-    MLRejectReasonAuthenticatorFailure
+    MLRejectReasonNone, MLRejectReasonWrongVersion, MLRejectReasonInvalidUsername, MLRejectReasonWrongUserPassword,
+    MLRejectReasonWrongServerPassword, MLRejectReasonUsernameInUse, MLRejectReasonServerIsFull,
+    MLRejectReasonNoCertificate, MLRejectReasonAuthenticatorFailure
 };
 typedef NS_OPTIONS(NSUInteger, MLPermission) {
-    MLPermissionNone=0, MLPermissionWrite=1, MLPermissionTraverse=2, MLPermissionEnter=4,
-    MLPermissionSpeak=8, MLPermissionMuteDeafen=16, MLPermissionMove=32,
-    MLPermissionMakeChannel=64, MLPermissionLinkChannel=128, MLPermissionWhisper=256,
-    MLPermissionTextMessage=512, MLPermissionMakeTempChannel=1024,
-    MLPermissionKick=65536, MLPermissionBan=131072, MLPermissionRegister=262144,
-    MLPermissionSelfRegister=524288, MLPermissionAll=0xf07ff
+    MLPermissionNone=0, MLPermissionWrite=1, MLPermissionTraverse=2, MLPermissionEnter=4, MLPermissionSpeak=8,
+    MLPermissionMuteDeafen=16, MLPermissionMove=32, MLPermissionMakeChannel=64, MLPermissionLinkChannel=128,
+    MLPermissionWhisper=256, MLPermissionTextMessage=512, MLPermissionMakeTempChannel=1024, MLPermissionKick=65536,
+    MLPermissionBan=131072, MLPermissionRegister=262144, MLPermissionSelfRegister=524288, MLPermissionAll=0xf07ff
 };
 
 @interface MLUser : NSObject
@@ -32,6 +29,7 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @property(nonatomic,getter=isSelfMuted) BOOL selfMuted;
 @property(nonatomic,getter=isSelfDeafened) BOOL selfDeafened;
 @property(nonatomic,getter=isLocalMuted) BOOL localMuted;
+@property(nonatomic) float localVolume;
 @property(nonatomic,getter=isPrioritySpeaker) BOOL prioritySpeaker;
 @property(nonatomic,getter=isRecording) BOOL recording;
 - (BOOL)isAuthenticated;
@@ -72,7 +70,7 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @interface MLConnection : NSObject
 @property(nonatomic,weak) id<MLConnectionDelegate> delegate;
 @property(nonatomic,weak) MLServerModel *model;
-@property(nonatomic,readonly,copy) NSString *hostname;
+@property(nonatomic,readonly,copy) NSString *hostname, *serverVersion, *serverRelease, *serverOSName, *serverOSVersion;
 @property(nonatomic,readonly) NSUInteger port;
 @property(nonatomic,readonly,getter=connected) BOOL connected;
 @property(atomic) BOOL forceTCP;
@@ -81,7 +79,6 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 @property(nonatomic,copy) NSArray *certificateChain;
 @property(nonatomic,readonly,copy) NSArray<MLCertificate *> *peerCertificates;
 @property(nonatomic,readonly) BOOL peerCertificateChainTrusted;
-@property(nonatomic,readonly,copy) NSString *serverVersion, *serverRelease, *serverOSName, *serverOSVersion;
 @property(atomic,readonly) uint32_t tcpPackets, udpPackets;
 @property(atomic,readonly) float tcpPingAverage, tcpPingVariance, udpPingAverage, udpPingVariance;
 @property(atomic,readonly) BOOL udpActive;
@@ -153,6 +150,7 @@ typedef NS_OPTIONS(NSUInteger, MLPermission) {
 - (NSArray *)serverCertificates;
 - (void)setSelfMuted:(BOOL)muted andSelfDeafened:(BOOL)deafened;
 - (void)registerConnectedUser;
+- (void)requestMetadataForUser:(MLUser *)user;
 @end
 
 FOUNDATION_EXPORT NSString *MLCertificateItemCommonName, *MLCertificateItemOrganization;
@@ -186,20 +184,14 @@ FOUNDATION_EXPORT NSString *MLCertificateItemCommonName, *MLCertificateItemOrgan
 typedef NS_ENUM(NSUInteger, MLTransmitType) { MLTransmitTypeVAD, MLTransmitTypeToggle, MLTransmitTypeContinuous };
 typedef NS_ENUM(NSUInteger, MLVADKind) { MLVADKindSignalToNoise, MLVADKindAmplitude };
 typedef struct {
-    MLTransmitType transmitType;
-    MLVADKind vadKind;
-    float vadMax, vadMin, vadHoldTime;
+    MLTransmitType transmitType; MLVADKind vadKind;
+    float vadMax, vadMin, vadHoldTime, volume, micBoost, sidetoneVolume;
     int quality, audioPerPacket;
-    float volume;
-    float micBoost;
-    BOOL enablePreprocessor, enableEchoCancellation, enableSideTone;
-    float sidetoneVolume;
-    BOOL preferReceiverOverSpeaker, opusForceCELTMode, preferBluetoothHFP;
+    BOOL enablePreprocessor, enableEchoCancellation, enableSideTone, preferReceiverOverSpeaker, opusForceCELTMode, preferBluetoothHFP;
 } MLAudioSettings;
 FOUNDATION_EXPORT NSString *MLAudioDidRestartNotification;
-FOUNDATION_EXPORT NSNotificationName const MLAudioSystemInputMuteDidChangeNotification;
+FOUNDATION_EXPORT NSNotificationName const MLAudioSystemInputMuteDidChangeNotification, MLAudioHardwareEchoCancellationDidChangeNotification, MLAudioMutedSpeechDetectedNotification;
 FOUNDATION_EXPORT NSString *const MLAudioSystemInputMutedKey;
-FOUNDATION_EXPORT NSNotificationName const MLAudioHardwareEchoCancellationDidChangeNotification;
 @protocol MLAudioDelegate <NSObject>
 @optional
 - (BOOL)audioShouldBeRunning:(MLAudio *)audio;

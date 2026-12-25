@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Annulation d’écho matérielle : Inactive (écouteurs recommandés)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Annulation d’écho matérielle : Disponible sur le haut-parleur intégré";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Annulation d’écho matérielle : Indisponible sur cet appareil (écouteurs recommandés)";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "Volume de l’utilisateur";
+"Reset" = "Réinitialiser";
+"Local Mute" = "Muet local";
+"View Comment" = "Voir le commentaire";
+"View Avatar" = "Voir l’avatar";
+"You are muted — tap to unmute" = "Micro coupé — touchez pour réactiver";

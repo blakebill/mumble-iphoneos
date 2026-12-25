@@ -1,39 +1,15 @@
-// Copyright 2009-2012 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+// Use of this source code is governed by the BSD-style license in LICENSE.
 #import <UIKit/UIKit.h>
-
-@interface MUTextMessage : NSObject {
-    NSString  *_heading;
-    NSString  *_msg;
-    NSDate    *_date;
-    NSArray   *_links;
-    NSArray   *_images;
-    NSArray<NSValue *> *_embeddedImageSizes;
-    BOOL      _self;
-}
-+ (MUTextMessage *) textMessageWithHeading:(NSString *)heading
-                                andMessage:(NSString *)msg
-                          andEmbeddedLinks:(NSArray *)links
-                         andEmbeddedImages:(NSArray *)images
-                          andTimestampDate:(NSDate *)timestampDate
-                              isSentBySelf:(BOOL)sentBySelf;
-- (NSString *) heading;
-- (NSString *) message;
-- (NSDate *) date;
-- (NSArray *) embeddedLinks;
-- (NSArray *) embeddedImages;
+@interface MUTextMessage : NSObject
++ (MUTextMessage *)textMessageWithHeading:(NSString *)heading andMessage:(NSString *)msg andEmbeddedLinks:(NSArray *)links andEmbeddedImages:(NSArray *)images andTimestampDate:(NSDate *)timestampDate isSentBySelf:(BOOL)sentBySelf;
+@property(nonatomic,readonly,copy) NSString *heading, *message;
+@property(nonatomic,readonly,strong) NSDate *date;
+@property(nonatomic,readonly,copy) NSArray *embeddedLinks, *embeddedImages;
+@property(nonatomic,readonly,getter=isSentBySelf) BOOL sentBySelf;
 @property(nonatomic,copy) NSArray<NSValue *> *embeddedImageSizes;
-@property(nonatomic,copy) NSString *senderName;
+@property(nonatomic,copy) NSString *senderName, *clusterKey, *effectIdentifier, *replyAuthor, *replyPreview;
 @property(nonatomic) NSUInteger senderSession;
-@property(nonatomic,copy) NSString *clusterKey;
-@property(nonatomic) BOOL isDirectMessage;
-@property(nonatomic) BOOL isCustomDestination;
-@property(nonatomic,copy) NSString *effectIdentifier;
-@property(nonatomic,copy) NSString *replyAuthor;
-@property(nonatomic,copy) NSString *replyPreview;
-- (NSInteger) numberOfAttachments;
-- (BOOL) hasAttachments;
-- (BOOL) isSentBySelf;
+@property(nonatomic) BOOL isDirectMessage, isCustomDestination;
+- (NSInteger)numberOfAttachments;
+- (BOOL)hasAttachments;
 @end

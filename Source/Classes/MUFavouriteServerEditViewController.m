@@ -1,381 +1,78 @@
 #import "MUInterface.h"
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUFavouriteServerEditViewController.h"
-
 #import "MUDatabase.h"
 #import "MUFavouriteServer.h"
 
 @interface MUFavouriteServerEditViewController () {
-    BOOL               _editMode;
-    BOOL               _quickConnect;
-    MUFavouriteServer  *_favourite;
-    __weak id          _target;
-    SEL                _doneAction;
-
-    UITableViewCell    *_descriptionCell;
-    UITextField        *_descriptionField;
-    UITableViewCell    *_addressCell;
-    UITextField        *_addressField;
-    UITableViewCell    *_portCell;
-    UITextField        *_portField;
-    UITableViewCell    *_usernameCell;
-    UITextField        *_usernameField;
-    UITableViewCell    *_passwordCell;
-    UITextField        *_passwordField;
-
-    UITableViewCell    *_activeCell;
+    BOOL _editMode, _quickConnect; MUFavouriteServer *_favourite;
+    UITableViewCell *_descriptionCell, *_addressCell, *_portCell, *_usernameCell, *_passwordCell, *_activeCell;
+    UITextField *_descriptionField, *_addressField, *_portField, *_usernameField, *_passwordField;
 }
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView;
-- (BOOL)hasValidServerInput;
-- (void)notifyDone;
+@property(nonatomic, weak) id target;
+@property(nonatomic, assign) SEL doneAction;
 @end
 
 @implementation MUFavouriteServerEditViewController
-
-#pragma mark -
-#pragma mark Initialization
-
- + (void)configureTableViewConstraintWithCell:(UITableViewCell *)cell title:(NSString *)title andTextField:(UITextField *)field {
-    MUConfigureFormCell(cell, title, field);
-}
-
-- (id) initInEditMode:(BOOL)editMode withContentOfFavouriteServer:(MUFavouriteServer *)favServ {
++ (void)configureTableViewConstraintWithCell:(UITableViewCell *)cell title:(NSString *)title andTextField:(UITextField *)field { MUConfigureFormCell(cell, title, field); }
+- (id)initInEditMode:(BOOL)editMode withContentOfFavouriteServer:(MUFavouriteServer *)favServ {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _editMode = editMode;
-        if (favServ) {
-            _favourite = [favServ copy];
-        } else {
-            _favourite = [[MUFavouriteServer alloc] init];
-        }
-        
-        _descriptionCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MUFavouriteServerDescription"];
-        MUConfigureStandardCell(_descriptionCell);
-        [_descriptionCell setSelectionStyle:UITableViewCellSelectionStyleNone];
-        _descriptionField = [[UITextField alloc] init];
-        [_descriptionField setTextColor:[UIColor labelColor]];
-        [_descriptionField addTarget:self action:@selector(textFieldBeganEditing:) forControlEvents:UIControlEventEditingDidBegin];
-        [_descriptionField addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
-        [_descriptionField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
-        [_descriptionField addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
-        [_descriptionField setReturnKeyType:UIReturnKeyNext];
-        [_descriptionField setAdjustsFontSizeToFitWidth:NO];
-        [_descriptionField setTextAlignment:NSTextAlignmentLeft];
-        [_descriptionField setPlaceholder:NSLocalizedString(@"Mumble Server", nil)];
-        [_descriptionField setAutocapitalizationType:UITextAutocapitalizationTypeWords];
-        [_descriptionField setText:[_favourite displayName]];
-        [_descriptionField setClearButtonMode:UITextFieldViewModeWhileEditing];
-        [MUFavouriteServerEditViewController configureTableViewConstraintWithCell:_descriptionCell title:NSLocalizedString(@"Description", nil) andTextField:_descriptionField];
-
-        _addressCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MUFavouriteServerAddress"];
-        MUConfigureStandardCell(_addressCell);
-        [_addressCell setSelectionStyle:UITableViewCellSelectionStyleNone];
-        _addressField = [[UITextField alloc] init];
-        [_addressField setTextColor:[UIColor labelColor]];
-        [_addressField addTarget:self action:@selector(textFieldBeganEditing:) forControlEvents:UIControlEventEditingDidBegin];
-        [_addressField addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
-        [_addressField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
-        [_addressField addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
-        [_addressField setReturnKeyType:UIReturnKeyNext];
-        [_addressField setAdjustsFontSizeToFitWidth:NO];
-        [_addressField setTextAlignment:NSTextAlignmentLeft];
-        [_addressField setPlaceholder:NSLocalizedString(@"Hostname or IP address", nil)];
-        [_addressField setAutocapitalizationType:UITextAutocapitalizationTypeNone];
-        [_addressField setAutocorrectionType:UITextAutocorrectionTypeNo];
-        [_addressField setKeyboardType:UIKeyboardTypeURL];
-        [_addressField setText:[_favourite hostName]];
-        [_addressField setClearButtonMode:UITextFieldViewModeWhileEditing];
-        [MUFavouriteServerEditViewController configureTableViewConstraintWithCell:_addressCell title:NSLocalizedString(@"Address", nil) andTextField:_addressField];
-
-        _portCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MUFavouriteServerPort"];
-        MUConfigureStandardCell(_portCell);
-        [_portCell setSelectionStyle:UITableViewCellSelectionStyleNone];
-        _portField = [[UITextField alloc] init];
-        [_portField setTextColor:[UIColor labelColor]];
-        [_portField addTarget:self action:@selector(textFieldBeganEditing:) forControlEvents:UIControlEventEditingDidBegin];
-        [_portField addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
-        [_portField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
-        [_portField addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
-        [_portField setReturnKeyType:UIReturnKeyNext];
-        [_portField setAdjustsFontSizeToFitWidth:YES];
-        [_portField setAutocapitalizationType:UITextAutocapitalizationTypeNone];
-        [_portField setAutocorrectionType:UITextAutocorrectionTypeNo];
-        [_portField setTextAlignment:NSTextAlignmentLeft];
-        [_portField setPlaceholder:@(64738).stringValue];
-        [_portField setKeyboardType:UIKeyboardTypeNumbersAndPunctuation];
-        if ([_favourite port] != 0)
-            [_portField setText:[NSString stringWithFormat:@"%lu", (unsigned long)[_favourite port]]];
-        else
-            [_portField setText:@""];
-        [_portField setClearButtonMode:UITextFieldViewModeWhileEditing];
-        [MUFavouriteServerEditViewController configureTableViewConstraintWithCell:_portCell title:NSLocalizedString(@"Port", nil) andTextField:_portField];
-
-        _usernameCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MUFavouriteServerUsername"];
-        MUConfigureStandardCell(_usernameCell);
-        [_usernameCell setSelectionStyle:UITableViewCellSelectionStyleNone];
-        _usernameField = [[UITextField alloc] init];
-        [_usernameField setTextColor:[UIColor labelColor]];
-        [_usernameField addTarget:self action:@selector(textFieldBeganEditing:) forControlEvents:UIControlEventEditingDidBegin];
-        [_usernameField addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
-        [_usernameField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
-        [_usernameField addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
-        [_usernameField setReturnKeyType:UIReturnKeyNext];
-        [_usernameField setAdjustsFontSizeToFitWidth:NO];
-        [_usernameField setAutocapitalizationType:UITextAutocapitalizationTypeNone];
-        [_usernameField setAutocorrectionType:UITextAutocorrectionTypeNo];
-        [_usernameField setTextAlignment:NSTextAlignmentLeft];
-        [_usernameField setPlaceholder:[[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultUserName"]];
-        [_usernameField setSecureTextEntry:NO];
-        [_usernameField setText:[_favourite userName]];
-        [_usernameField setClearButtonMode:UITextFieldViewModeWhileEditing];
-        [MUFavouriteServerEditViewController configureTableViewConstraintWithCell:_usernameCell title:NSLocalizedString(@"Username", nil) andTextField:_usernameField];
-
-        _passwordCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"MUFavouriteServerPassword"];
-        MUConfigureStandardCell(_passwordCell);
-        [_passwordCell setSelectionStyle:UITableViewCellSelectionStyleNone];
-        _passwordField = [[UITextField alloc] init];
-        [_passwordField setTextColor:[UIColor labelColor]];
-        [_passwordField addTarget:self action:@selector(textFieldBeganEditing:) forControlEvents:UIControlEventEditingDidBegin];
-        [_passwordField addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
-        [_passwordField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
-        [_passwordField addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
-        [_passwordField setReturnKeyType:UIReturnKeyDefault];
-        [_passwordField setAdjustsFontSizeToFitWidth:NO];
-        [_passwordField setAutocapitalizationType:UITextAutocapitalizationTypeNone];
-        [_passwordField setAutocorrectionType:UITextAutocorrectionTypeNo];
-        [_passwordField setPlaceholder:NSLocalizedString(@"Optional", nil)];
-        [_passwordField setSecureTextEntry:YES];
-        [_passwordField setTextAlignment:NSTextAlignmentLeft];
-        [_passwordField setText:[_favourite password]];
-        [_passwordField setClearButtonMode:UITextFieldViewModeWhileEditing];
-        [MUFavouriteServerEditViewController configureTableViewConstraintWithCell:_passwordCell title:NSLocalizedString(@"Password", nil) andTextField:_passwordField];
+        _editMode = editMode; _favourite = favServ ? [favServ copy] : [MUFavouriteServer new];
+        SEL b = @selector(textFieldBeganEditing:), e = @selector(textFieldEndedEditing:), c = @selector(textFieldDidChange:), x = @selector(textFieldDidEndOnExit:);
+        _descriptionCell = MUMakeFormFieldCell(@"MUFavouriteServerDescription", UITableViewCellStyleDefault, NSLocalizedString(@"Description", nil), NSLocalizedString(@"Mumble Server", nil), _favourite.displayName, UIReturnKeyNext, &_descriptionField, self, b, e, c, x);
+        _descriptionField.autocapitalizationType = UITextAutocapitalizationTypeWords;
+        _addressCell = MUMakeFormFieldCell(@"MUFavouriteServerAddress", UITableViewCellStyleDefault, NSLocalizedString(@"Address", nil), NSLocalizedString(@"Hostname or IP address", nil), _favourite.hostName, UIReturnKeyNext, &_addressField, self, b, e, c, x);
+        _addressField.keyboardType = UIKeyboardTypeURL;
+        _portCell = MUMakeFormFieldCell(@"MUFavouriteServerPort", UITableViewCellStyleDefault, NSLocalizedString(@"Port", nil), @(64738).stringValue, _favourite.port ? [NSString stringWithFormat:@"%lu", (unsigned long)_favourite.port] : @"", UIReturnKeyNext, &_portField, self, b, e, c, x);
+        _portField.adjustsFontSizeToFitWidth = YES; _portField.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+        _usernameCell = MUMakeFormFieldCell(@"MUFavouriteServerUsername", UITableViewCellStyleDefault, NSLocalizedString(@"Username", nil), [NSUserDefaults.standardUserDefaults objectForKey:@"DefaultUserName"], _favourite.userName, UIReturnKeyNext, &_usernameField, self, b, e, c, x);
+        _passwordCell = MUMakeFormFieldCell(@"MUFavouriteServerPassword", UITableViewCellStyleDefault, NSLocalizedString(@"Password", nil), NSLocalizedString(@"Optional", nil), _favourite.password, UIReturnKeyDefault, &_passwordField, self, b, e, c, x);
+        _passwordField.secureTextEntry = YES;
+        for (UITextField *f in @[_addressField, _portField, _usernameField, _passwordField]) { f.autocapitalizationType = UITextAutocapitalizationTypeNone; f.autocorrectionType = UITextAutocorrectionTypeNo; }
     }
     return self;
 }
-
-- (id) init {
-    return [self initInEditMode:NO withContentOfFavouriteServer:nil];
-}
-
-- (instancetype)initForQuickConnect {
-    if ((self = [self initInEditMode:NO withContentOfFavouriteServer:nil])) _quickConnect = YES;
-    return self;
-}
-
+- (id)init { return [self initInEditMode:NO withContentOfFavouriteServer:nil]; }
+- (instancetype)initForQuickConnect { if ((self = [self initInEditMode:NO withContentOfFavouriteServer:nil])) _quickConnect = YES; return self; }
 - (BOOL)hasValidServerInput {
-    NSString *host = [_addressField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString *port = [_portField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    BOOL validPort = !port.length || ([port rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location == NSNotFound && port.length <= 5 && port.integerValue > 0 && port.integerValue <= 65535);
-    return host.length > 0 && validPort;
+    NSString *h = [_addressField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet], *p = [_portField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    static NSCharacterSet *nd; static dispatch_once_t o; dispatch_once(&o, ^{ nd = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]; });
+    return h.length > 0 && (!p.length || ([p rangeOfCharacterFromSet:nd].location == NSNotFound && p.length <= 5 && p.integerValue > 0 && p.integerValue <= 65535));
 }
-
-#pragma mark -
-#pragma mark View lifecycle
-
-- (void) viewWillAppear:(BOOL)animated {
+- (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    
-    self.tableView.backgroundView = nil;
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    MUConfigureDetailTable(self, _quickConnect ? NSLocalizedString(@"Quick Connect", nil) : _editMode ? NSLocalizedString(@"Edit Favourite", nil) : NSLocalizedString(@"New Favourite", nil));
     self.tableView.estimatedRowHeight = 44;
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-
-    // View title
-    if (_quickConnect) {
-        self.title = NSLocalizedString(@"Quick Connect", nil);
-    } else if (!_editMode) {
-        [[self navigationItem] setTitle:NSLocalizedString(@"New Favourite", nil)];
-    } else {
-        [[self navigationItem] setTitle:NSLocalizedString(@"Edit Favourite", nil)];
-    }
-
-    // Cancel button
-    UIBarButtonItem *cancelButton = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Cancel", nil)
-                                                                     style:UIBarButtonItemStylePlain
-                                                                    target:self
-                                                                    action:@selector(cancelClicked:)];
-    [[self navigationItem] setLeftBarButtonItem:cancelButton];
-
-    // Done
-    UIBarButtonItem *doneButton = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Done", nil)
-                                                                   style:UIBarButtonItemStyleDone
-                                                                  target:self
-                                                                  action:@selector(doneClicked:)];
-    [[self navigationItem] setRightBarButtonItem:doneButton];
-    if (_quickConnect) {
-        cancelButton.image = [UIImage systemImageNamed:@"xmark"];
-        doneButton.title = NSLocalizedString(@"Connect", nil);
-        doneButton.image = [UIImage systemImageNamed:@"arrow.right"];
-    }
-    doneButton.enabled = [self hasValidServerInput];
+    UIBarButtonItem *cancel = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Cancel", nil) style:UIBarButtonItemStylePlain target:self action:@selector(cancelClicked:)];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Done", nil) style:UIBarButtonItemStyleDone target:self action:@selector(doneClicked:)];
+    if (_quickConnect) { cancel.image = [UIImage systemImageNamed:@"xmark"]; done.title = NSLocalizedString(@"Connect", nil); done.image = [UIImage systemImageNamed:@"arrow.right"]; }
+    done.enabled = [self hasValidServerInput]; self.navigationItem.leftBarButtonItem = cancel; self.navigationItem.rightBarButtonItem = done;
 }
-
-- (void) viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-}
-
-#pragma mark -
-#pragma mark Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-     return 1;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section==0 ? self.formCells.count : 0;
-}
-- (NSArray<UITableViewCell *> *)formCells {
-    return _quickConnect ? @[_addressCell,_portCell,_usernameCell,_passwordCell] : @[_descriptionCell,_addressCell,_portCell,_usernameCell,_passwordCell];
-}
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return self.formCells[indexPath.row];
-}
-
-#pragma mark -
-#pragma mark UIBarButton actions
-
-- (void) cancelClicked:(id)sender {
-    [[self navigationController] dismissViewControllerAnimated:YES completion:nil];
-}
-
-- (void) doneClicked:(id)sender {
+- (NSArray<UITableViewCell *> *)formCells { return _quickConnect ? @[_addressCell, _portCell, _usernameCell, _passwordCell] : @[_descriptionCell, _addressCell, _portCell, _usernameCell, _passwordCell]; }
+- (NSArray<UITextField *> *)formFields { return _quickConnect ? @[_addressField, _portField, _usernameField, _passwordField] : @[_descriptionField, _addressField, _portField, _usernameField, _passwordField]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? self.formCells.count : 0; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip { return self.formCells[ip.row]; }
+- (void)cancelClicked:(id)sender { [self.navigationController dismissViewControllerAnimated:YES completion:nil]; }
+- (void)doneClicked:(id)sender {
     if (![self hasValidServerInput]) return;
-    NSString *host = [_addressField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if ([host hasPrefix:@"["] && [host hasSuffix:@"]"] && host.length > 2) {
-        host = [host substringWithRange:NSMakeRange(1, host.length - 2)];
-    }
-    NSString *portText = [_portField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSUInteger port = portText.length ? (NSUInteger)portText.integerValue : 64738;
-    NSString *username = [_usernameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (_quickConnect) {
-        _favourite.hostName = host;
-        _favourite.port = port;
-        _favourite.userName = username.length ? username : [NSUserDefaults.standardUserDefaults stringForKey:@"DefaultUserName"];
-        _favourite.password = _passwordField.text;
-        [self.view endEditing:YES];
-        self.navigationItem.rightBarButtonItem.enabled = NO;
-        // The connection UI belongs to Home, after the form has finished closing.
-        [self.navigationController dismissViewControllerAnimated:YES completion:^{ [self notifyDone]; }];
-        return;
-    }
-    NSString *description = [_descriptionField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    _favourite.displayName = description.length ? description : NSLocalizedString(@"Mumble Server", nil);
-    _favourite.hostName = host;
-    _favourite.port = port;
-    _favourite.userName = username;
-    _favourite.password = _passwordField.text;
-    [self.view endEditing:YES];
-    self.navigationItem.rightBarButtonItem.enabled = NO;
-    if (self.navigationController.presentingViewController) {
-        [self.navigationController dismissViewControllerAnimated:YES completion:^{ [self notifyDone]; }];
-    } else {
-        [self notifyDone];
-    }
+    NSString *pt = [_portField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet], *u = [_usernameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    _favourite.hostName = MUTrimmedHost(_addressField.text, NO); _favourite.port = pt.length ? (NSUInteger)pt.integerValue : 64738; _favourite.password = _passwordField.text;
+    if (_quickConnect) _favourite.userName = u.length ? u : [NSUserDefaults.standardUserDefaults stringForKey:@"DefaultUserName"];
+    else { NSString *d = [_descriptionField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; _favourite.displayName = d.length ? d : NSLocalizedString(@"Mumble Server", nil); _favourite.userName = u; }
+    [self.view endEditing:YES]; self.navigationItem.rightBarButtonItem.enabled = NO;
+    if (self.navigationController.presentingViewController) [self.navigationController dismissViewControllerAnimated:YES completion:^{ [self notifyDone]; }]; else [self notifyDone];
 }
-
-- (void)notifyDone {
-    if (_doneAction != NULL && [_target respondsToSelector:_doneAction]) {
-        IMP implementation = [_target methodForSelector:_doneAction];
-        void (*invoke)(id, SEL, id) = (void *)implementation;
-        invoke(_target, _doneAction, self);
-    }
-}
-
-#pragma mark -
-#pragma mark Data accessors
-
-- (MUFavouriteServer *) copyFavouriteFromContent {
-    return [_favourite copy];
-}
-
-#pragma mark -
-#pragma mark Target/actions
-
-- (void) setTarget:(id)target {
-    _target = target;
-}
-
-- (id) target {
-    return _target;
-}
-
-- (void) setDoneAction:(SEL)action {
-    _doneAction = action;
-}
-
-- (SEL) doneAction {
-    return _doneAction;
-}
-
-#pragma mark -
-#pragma mark Text field actions
-
-- (void) textFieldBeganEditing:(UITextField *)sender {
-    if (sender == _descriptionField) {
-        _activeCell = _descriptionCell;
-    } else if (sender == _addressField) {
-        _activeCell = _addressCell;
-    } else if (sender == _portField) {
-        _activeCell = _portCell;
-    } else if (sender == _usernameField) {
-        _activeCell = _usernameCell;
-    } else if (sender == _passwordField) {
-        _activeCell = _passwordCell;
-    }
-}
-
-- (void) textFieldEndedEditing:(UITextField *)sender {
-    (void)sender;
-}
-
-- (void) textFieldDidChange:(UITextField *)sender {
-    if (sender == _descriptionField) {
-        [_favourite setDisplayName:[sender text]];
-    } else if (sender == _addressField) {
-        [_favourite setHostName:[sender text]];
-    } else if (sender == _portField) {
-        [_favourite setPort:[[sender text] integerValue]];
-    } else if (sender == _usernameField) {
-        [_favourite setUserName:[sender text]];
-    } else if (sender == _passwordField) {
-        [_favourite setPassword:[sender text]];
-    }
+- (void)notifyDone { id t = self.target; SEL a = self.doneAction; if (a && [t respondsToSelector:a]) ((void (*)(id, SEL, id))[t methodForSelector:a])(t, a, self); }
+- (MUFavouriteServer *)copyFavouriteFromContent { return [_favourite copy]; }
+- (void)textFieldBeganEditing:(UITextField *)s { NSUInteger i = [self.formFields indexOfObject:s]; if (i != NSNotFound) _activeCell = self.formCells[i]; }
+- (void)textFieldEndedEditing:(UITextField *)s {}
+- (void)textFieldDidChange:(UITextField *)s {
+    if (s == _descriptionField) _favourite.displayName = s.text; else if (s == _addressField) _favourite.hostName = s.text; else if (s == _portField) _favourite.port = s.text.integerValue; else if (s == _usernameField) _favourite.userName = s.text; else if (s == _passwordField) _favourite.password = s.text;
     self.navigationItem.rightBarButtonItem.enabled = [self hasValidServerInput];
 }
-
-- (void) textFieldDidEndOnExit:(UITextField *)sender {
-    if (sender == _descriptionField) {
-        [_addressField becomeFirstResponder];
-        _activeCell = _addressCell;
-    } else if (sender == _addressField) {
-        [_portField becomeFirstResponder];
-        _activeCell = _portCell;
-    } else if (sender == _portField) {
-        [_usernameField becomeFirstResponder];
-        _activeCell = _usernameCell;
-    } else if (sender == _usernameField) {
-        [_passwordField becomeFirstResponder];
-        _activeCell = _passwordCell;
-    } else if (sender == _passwordField) {
-        [_passwordField resignFirstResponder];
-        _activeCell = nil;
-    }
-    if (self->_activeCell) {
-        NSIndexPath *idx = [self.tableView indexPathForCell:_activeCell];
-        if (idx) [self.tableView scrollToRowAtIndexPath:idx atScrollPosition:UITableViewScrollPositionBottom animated:YES];
-    }
+- (void)textFieldDidEndOnExit:(UITextField *)s {
+    NSArray<UITextField *> *fields = self.formFields; NSUInteger i = [fields indexOfObject:s];
+    if (i != NSNotFound && i + 1 < fields.count) { [fields[i + 1] becomeFirstResponder]; _activeCell = self.formCells[i + 1]; } else { [s resignFirstResponder]; _activeCell = nil; }
+    NSIndexPath *p = _activeCell ? [self.tableView indexPathForCell:_activeCell] : nil; if (p) [self.tableView scrollToRowAtIndexPath:p atScrollPosition:UITableViewScrollPositionBottom animated:YES];
 }
-
-
-
-
-
-
 @end

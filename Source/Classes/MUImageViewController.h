@@ -1,7 +1,9 @@
 // Use of this source code is governed by the BSD-style license in LICENSE.
 @import QuickLook;
 typedef void (^MUImageLoader)(void (^completion)(NSArray<UIImage *> *images));
+typedef void (^MUImageDataLoader)(void (^completion)(NSArray<NSData *> *imageData));
 @interface MUImageViewController : QLPreviewController
 - (id)initWithImages:(NSArray<UIImage *> *)images;
 - (id)initWithImageLoader:(MUImageLoader)loader;
+- (id)initWithImageDataLoader:(MUImageDataLoader)loader;
 @end

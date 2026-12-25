@@ -54,7 +54,7 @@ headers and is rebuilt using `Scripts/build-libmumble.sh`.
 
 ## Validation
 
-`Scripts/test-libmumble.sh` builds a native macOS backend harness with a simulated
+`Scripts/test.sh backend` builds a native macOS backend harness with a simulated
 audio device. It validates certificate generation/import/export and rejection,
 certificate gating/pinning/rotation, TLS SNI, login/tokens, channel updates,
 fragmented and large control messages, public server pings, new and legacy Opus
@@ -146,7 +146,7 @@ removing side tone rebuild the graph. Updates coalesce, and changes during
 activation or graph construction settle on the latest configuration before
 publishing a running state.
 
-`Scripts/test-audio-lifecycle.sh /path/to/Mumble.app` runs the audio lifecycle
+`Scripts/test.sh simulator audio-async /path/to/Mumble.app` runs the audio lifecycle
 and capture harness against a Simulator build. It covers interruption handling,
 activation cancellation, bounded recovery, VAD/PTT capture demand, conversion
 buffer reuse, packet sequencing, nonblocking graph transitions and setting-change

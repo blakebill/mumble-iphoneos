@@ -1,102 +1,24 @@
 #import "MUInterface.h"
-// Copyright 2009-2011 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUAudioQualityPreferencesViewController.h"
 #import "MUApplicationDelegate.h"
 
 @implementation MUAudioQualityPreferencesViewController
-
-- (id) init {
-    self = [super initWithStyle:UITableViewStyleInsetGrouped];
-    return self;
-}
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    
-    self.title = NSLocalizedString(@"Audio Quality", nil);
-    
-    self.tableView.backgroundView = nil;
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-
-    self.tableView.scrollEnabled = YES;
-}
-
-#pragma mark - Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
-}
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 3;
-}
-
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"MUAudioQualityPreferencesCell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:CellIdentifier];
-        MUConfigureStandardCell(cell);
-    }
-
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    
-    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    cell.accessoryView = nil;
-    cell.accessoryType = UITableViewCellAccessoryNone;
-    cell.textLabel.textColor = [UIColor labelColor];
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-    
-    NSString *kind = nil;
-    if ([indexPath row] == 0) {
-        cell.textLabel.text = NSLocalizedString(@"Low", nil);
-        cell.detailTextLabel.text = NSLocalizedString(@"24 kbit/s, 40 ms audio per packet", nil);
-        kind = @"low";
-    } else if ([indexPath row] == 1) {
-        cell.textLabel.text = NSLocalizedString(@"Balanced", nil);
-        cell.detailTextLabel.text = NSLocalizedString(@"48 kbit/s, 20 ms audio per packet", nil);
-        kind = @"balanced";
-    } else if ([indexPath row] == 2) {
-        cell.textLabel.text = NSLocalizedString(@"High", nil);
-        cell.detailTextLabel.text = NSLocalizedString(@"96 kbit/s, 20 ms audio per packet", nil);
-        kind = @"high";
-    }
-
-    if ([kind isEqualToString:[defaults stringForKey:@"AudioQualityKind"]]) {
-        cell.accessoryType = UITableViewCellAccessoryCheckmark;
-    }
-
+- (id)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; MUConfigureDetailTable(self, NSLocalizedString(@"Audio Quality", nil)); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return 3; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return NSLocalizedString(@"Quality Presets", nil); }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = MUDequeueStandardCell(tv, @"MUAudioQualityPreferencesCell", UITableViewCellStyleSubtitle);
+    cell.textLabel.text = @[NSLocalizedString(@"Low", nil), NSLocalizedString(@"Balanced", nil), NSLocalizedString(@"High", nil)][ip.row]; cell.textLabel.textColor = UIColor.labelColor;
+    cell.detailTextLabel.text = @[NSLocalizedString(@"24 kbit/s, 40 ms audio per packet", nil), NSLocalizedString(@"48 kbit/s, 20 ms audio per packet", nil), NSLocalizedString(@"96 kbit/s, 20 ms audio per packet", nil)][ip.row];
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    if ([@[@"low", @"balanced", @"high"][ip.row] isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:@"AudioQualityKind"]]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
     return cell;
 }
-
-- (NSString *) tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return NSLocalizedString(@"Quality Presets", nil);
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES]; NSString *v = @[@"low", @"balanced", @"high"][ip.row];
+    if (![v isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:@"AudioQualityKind"]]) { [NSUserDefaults.standardUserDefaults setObject:v forKey:@"AudioQualityKind"]; [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences]; }
+    MUUpdateCheckmarks(tv, ip.section, ip.row);
 }
-
-#pragma mark - Table view delegate
-
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSString *val = nil;
-    switch ([indexPath row]) {
-        case 0: val = @"low"; break;
-        case 1: val = @"balanced"; break;
-        case 2: val = @"high"; break;
-    }
-    if (val != nil && ![val isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:@"AudioQualityKind"]]) {
-        [[NSUserDefaults standardUserDefaults] setObject:val forKey:@"AudioQualityKind"];
-        [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-    }
-    for (NSIndexPath *visible in tableView.indexPathsForVisibleRows)
-        [tableView cellForRowAtIndexPath:visible].accessoryType = visible.row == indexPath.row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-}
-
 @end

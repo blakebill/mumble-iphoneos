@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "硬件回声消除：未启用（建议佩戴耳机）";
 "Hardware Echo Cancellation: Available on built-in speaker" = "硬件回声消除：机身外放可用";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "硬件回声消除：当前设备不支持（建议佩戴耳机）";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "成员音量";
+"Reset" = "重置";
+"Local Mute" = "本地静音";
+"View Comment" = "查看备注";
+"View Avatar" = "查看头像";
+"You are muted — tap to unmute" = "当前已闭麦，轻点即可开麦";

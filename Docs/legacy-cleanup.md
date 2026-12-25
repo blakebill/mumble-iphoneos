@@ -31,10 +31,10 @@ The project lost 68 obsolete objects. All 264 remaining objects are reachable fr
 ## Repeatable checks
 
 ```sh
-python3 Scripts/check-project-integrity.py
-python3 Scripts/check-localizations.py
-bash Scripts/test-text-messages.sh
-bash Scripts/test-libmumble.sh
+bash Scripts/test.sh integrity
+bash Scripts/test.sh localizations
+bash Scripts/test.sh unit
+bash Scripts/test.sh backend
 ```
 
 The project checker validates references, object reachability, compilation of every app source, and resource packaging. It runs in GitHub Actions, alongside the message-conversion tests.

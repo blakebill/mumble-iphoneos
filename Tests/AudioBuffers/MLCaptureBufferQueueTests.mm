@@ -1,4 +1,4 @@
-#include "MLCaptureBufferQueue.hpp"
+#include "MLCaptureBufferQueue.h"
 #include <cassert>
 #include <cstdio>
 #include <thread>

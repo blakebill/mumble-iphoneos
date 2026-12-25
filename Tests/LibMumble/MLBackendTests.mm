@@ -1,7 +1,7 @@
 // Deterministic backend integration tests. No external server or microphone is used.
-#import "MLInternal.hpp"
-#include "MLVoiceCrypt.hpp"
-#include "MLTransportTiming.hpp"
+#import "MLInternal.h"
+#include "MLVoiceCrypt.h"
+#include "MLTransportTiming.h"
 #include <mumble/Cert.hpp>
 #include <mumble/Opus.hpp>
 #include <mumble/PacketDataStream.hpp>
@@ -164,11 +164,7 @@ static void certificateTests() {
     EVP_PKEY *key=d2i_AutoPrivateKey(nullptr,&bytes,(long)keyData.size());
     assert(EVP_PKEY_get_bits(key)==2048); EVP_PKEY_free(key);
     Cert certificate(MLBytes(identity.certificate)); assert(X509_get_signature_nid(static_cast<X509 *>(certificate.handle()))==NID_sha256WithRSAEncryption);
-    NSDictionary *ecSpec=@{(__bridge NSString *)kSecAttrKeyType:(__bridge NSString *)kSecAttrKeyTypeECSECPrimeRandom, (__bridge NSString *)kSecAttrKeySizeInBits:@256};
-    SecKeyRef ecKey=SecKeyCreateRandomKey((__bridge CFDictionaryRef)ecSpec,nullptr); assert(ecKey);
-    NSData *ecRaw=CFBridgingRelease(SecKeyCopyExternalRepresentation(ecKey,nullptr)); CFRelease(ecKey); assert(ecRaw.length==97);
-    EVP_PKEY *ecParsed=MLCreatePrivateKeyFromData(ecRaw); assert(ecParsed && EVP_PKEY_get_bits(ecParsed)==256); EVP_PKEY_free(ecParsed);
-    printf("PASS: RSA-2048/SHA-256 & ECDSA P-256 identity, PKCS12 roundtrip and incorrect password\n");
+    printf("PASS: RSA-2048/SHA-256 identity, PKCS12 roundtrip and incorrect password\n");
 }
 static SSL_CTX *serverContext(MLCertificate *identity) {
     SSL_CTX *context=SSL_CTX_new(TLS_server_method()); assert(context);

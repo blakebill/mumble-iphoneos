@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Аппаратное эхоподавление: Неактивно (рекомендуются наушники)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Аппаратное эхоподавление: Доступно на встроенном динамике";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Аппаратное эхоподавление: Недоступно на этом устройстве (рекомендуются наушники)";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "Громкость пользователя";
+"Reset" = "Сбросить";
+"Local Mute" = "Заглушить локально";
+"View Comment" = "Показать комментарий";
+"View Avatar" = "Показать аватар";
+"You are muted — tap to unmute" = "Микрофон выключен — нажмите, чтобы включить";

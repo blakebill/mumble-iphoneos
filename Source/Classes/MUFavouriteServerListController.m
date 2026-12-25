@@ -1,217 +1,67 @@
 #import "MUInterface.h"
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUFavouriteServerListController.h"
-
 #import "MUDatabase.h"
 #import "MUFavouriteServer.h"
 #import "MUFavouriteServerEditViewController.h"
 #import "MUConnectionController.h"
 #import "MUServerCell.h"
 
-@interface MUFavouriteServerListController () {
-    NSMutableArray     *_favouriteServers;
-    NSUInteger         _loadGeneration;
+@implementation MUFavouriteServerListController {
+    NSMutableArray *_favouriteServers;
+    NSUInteger _loadGeneration;
 }
-- (void) reloadFavourites;
-- (void) deleteFavouriteAtIndexPath:(NSIndexPath *)indexPath;
-@end
-
-@implementation MUFavouriteServerListController
-
-#pragma mark -
-#pragma mark Initialization
-
-- (id) init {
-    if ((self = [super init])) {
-        _favouriteServers = [NSMutableArray array];
-    }
-    
-    return self;
-}
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-
-    [[self navigationItem] setTitle:NSLocalizedString(@"Favourite Servers", nil)];
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-    
-    UIBarButtonItem *addButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addButtonClicked:)];
-    [[self navigationItem] setRightBarButtonItem:addButton];
-
+- (id)init { if ((self = [super init])) _favouriteServers = [NSMutableArray array]; return self; }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated]; MUConfigureDetailTable(self, NSLocalizedString(@"Favourite Servers", nil));
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addButtonClicked:)];
     [self reloadFavourites];
 }
-
-- (void) reloadFavourites {
-    NSUInteger generation = ++_loadGeneration;
-    __weak MUFavouriteServerListController *weakSelf = self;
+- (void)reloadFavourites {
+    NSUInteger gen = ++_loadGeneration; __weak MUFavouriteServerListController *ws = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSMutableArray *servers = [MUDatabase fetchAllFavourites];
-        [servers sortUsingSelector:@selector(compare:)];
+        NSMutableArray *s = [MUDatabase fetchAllFavourites]; [s sortUsingSelector:@selector(compare:)];
         dispatch_async(dispatch_get_main_queue(), ^{
-            MUFavouriteServerListController *controller = weakSelf;
-            if (!controller || generation != controller->_loadGeneration) return;
-            controller->_favouriteServers = servers;
-            [controller.tableView reloadData];
+            MUFavouriteServerListController *c = ws; if (!c || gen != c->_loadGeneration) return;
+            c->_favouriteServers = s; [c.tableView reloadData];
         });
     });
 }
-
-#pragma mark -
-#pragma mark Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _favouriteServers.count; }
+- (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip { return YES; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    MUServerCell *cell = (MUServerCell *)[tv dequeueReusableCellWithIdentifier:MUServerCell.reuseIdentifier] ?: [MUServerCell new];
+    [cell populateFromFavouriteServer:_favouriteServers[ip.row]]; cell.selectionStyle = UITableViewCellSelectionStyleDefault; return cell;
 }
+- (void)tableView:(UITableView *)tv commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip { if (style == UITableViewCellEditingStyleDelete) [self deleteFavouriteAtIndexPath:ip]; }
 
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return [_favouriteServers count];
-}
-
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    MUFavouriteServer *favServ = [_favouriteServers objectAtIndex:[indexPath row]];
-    MUServerCell *cell = (MUServerCell *)[tableView dequeueReusableCellWithIdentifier:[MUServerCell reuseIdentifier]];
-    if (cell == nil) {
-        cell = [[MUServerCell alloc] init];
-    }
-    [cell populateFromFavouriteServer:favServ];
-    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    return (UITableViewCell *) cell;
-}
-
-- (BOOL) tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    return YES;
-}
-
-- (void) tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (editingStyle == UITableViewCellEditingStyleDelete) {
-        [self deleteFavouriteAtIndexPath:indexPath];
-    }
-}
-
-#pragma mark -
-#pragma mark Table view delegate
-
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    MUFavouriteServer *favServ = [_favouriteServers objectAtIndex:[indexPath row]];
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    
-    UIAlertController* sheetCtrl = [UIAlertController alertControllerWithTitle:[favServ displayName]
-                                                                       message:nil
-                                                                preferredStyle:UIAlertControllerStyleActionSheet];
-    MUConfigureServerActionSheet(sheetCtrl, [tableView cellForRowAtIndexPath:indexPath] ?: self.view);
-    
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil)
-                                                   style:UIAlertActionStyleCancel
-                                                 handler:nil]];
-    
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Delete", nil)
-                                                   style:UIAlertActionStyleDestructive
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        NSString *title = NSLocalizedString(@"Delete Favourite", nil);
-        NSString *msg = NSLocalizedString(@"Are you sure you want to delete this favourite server?", nil);
-        UIAlertController* alertCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                           message:msg
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-        
-        [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"No", nil)
-                                                       style:UIAlertActionStyleCancel
-                                                     handler:nil]];
-        [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Yes", nil)
-                                                       style:UIAlertActionStyleDefault
-                                                     handler:^(UIAlertAction * _Nonnull action) {
-            [self deleteFavouriteAtIndexPath:indexPath];
-        }]];
-
-        [self presentViewController:alertCtrl animated:YES completion:nil];
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    MUFavouriteServer *fav = _favouriteServers[ip.row]; [tv deselectRowAtIndexPath:ip animated:YES];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:fav.displayName message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    MUConfigureServerActionSheet(sheet, [tv cellForRowAtIndexPath:ip] ?: self.view);
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Delete", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        MUShowConfirmAlert(self, NSLocalizedString(@"Delete Favourite", nil), NSLocalizedString(@"Are you sure you want to delete this favourite server?", nil), NSLocalizedString(@"No", nil), NSLocalizedString(@"Yes", nil), UIAlertActionStyleDefault, ^{ [self deleteFavouriteAtIndexPath:ip]; });
     }]];
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Edit", nil)
-                                                   style:UIAlertActionStyleDefault
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        [self presentEditDialogForFavourite:favServ];
-    }]];
-    
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Connect", nil)
-                                                   style:UIAlertActionStyleDefault
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        MUConnectionController *connCtrlr = [MUConnectionController sharedController];
-        [connCtrlr connectToFavouriteServer:favServ withParentViewController:self];
-    }]];
-    
-    [self presentViewController:sheetCtrl animated:YES completion:nil];
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Edit", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self presentFavouriteEditorInEditMode:YES server:fav]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Connect", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [MUConnectionController.sharedController connectToFavouriteServer:fav withParentViewController:self]; }]];
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void) deleteFavouriteAtIndexPath:(NSIndexPath *)indexPath {
-    MUFavouriteServer *favServ = [_favouriteServers objectAtIndex:[indexPath row]];
-    [_favouriteServers removeObjectAtIndex:[indexPath row]];
-    [[self tableView] deleteRowsAtIndexPaths:[NSArray arrayWithObject:indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
-    [[self tableView] deselectRowAtIndexPath:indexPath animated:YES];
-    ++_loadGeneration;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        [MUDatabase deleteFavourite:favServ];
-    });
+- (void)deleteFavouriteAtIndexPath:(NSIndexPath *)ip {
+    MUFavouriteServer *fav = _favouriteServers[ip.row]; [_favouriteServers removeObjectAtIndex:ip.row];
+    [self.tableView deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationAutomatic]; ++_loadGeneration;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [MUDatabase deleteFavourite:fav]; });
 }
-
-#pragma mark -
-#pragma Modal edit dialog
-
-- (void) presentNewFavouriteDialog {
-    UINavigationController *modalNav = [[UINavigationController alloc] init];
-    
-    MUFavouriteServerEditViewController *editView = [[MUFavouriteServerEditViewController alloc] init];
-    
-    [editView setTarget:self];
-    [editView setDoneAction:@selector(doneButtonClicked:)];
-    [modalNav pushViewController:editView animated:NO];
-    
-    modalNav.modalPresentationStyle = UIModalPresentationFormSheet;
-    [[self navigationController] presentViewController:modalNav animated:YES completion:nil];
+- (void)presentFavouriteEditorInEditMode:(BOOL)edit server:(MUFavouriteServer *)fav {
+    MUFavouriteServerEditViewController *vc = [[MUFavouriteServerEditViewController alloc] initInEditMode:edit withContentOfFavouriteServer:fav];
+    vc.target = self; vc.doneAction = @selector(doneButtonClicked:); MUPresentFormSheet(self.navigationController, vc);
 }
-
-- (void) presentEditDialogForFavourite:(MUFavouriteServer *)favServ {
-    UINavigationController *modalNav = [[UINavigationController alloc] init];
-    
-    MUFavouriteServerEditViewController *editView = [[MUFavouriteServerEditViewController alloc] initInEditMode:YES withContentOfFavouriteServer:favServ];
-    
-    [editView setTarget:self];
-    [editView setDoneAction:@selector(doneButtonClicked:)];
-    [modalNav pushViewController:editView animated:NO];
-    
-    modalNav.modalPresentationStyle = UIModalPresentationFormSheet;
-    [[self navigationController]presentViewController:modalNav animated:YES completion:nil];
+- (void)presentNewFavouriteDialog { [self presentFavouriteEditorInEditMode:NO server:nil]; }
+- (void)presentEditDialogForFavourite:(MUFavouriteServer *)fav { [self presentFavouriteEditorInEditMode:YES server:fav]; }
+- (void)addButtonClicked:(id)sender { [self presentNewFavouriteDialog]; }
+- (void)doneButtonClicked:(id)sender {
+    MUFavouriteServer *srv = [(MUFavouriteServerEditViewController *)sender copyFavouriteFromContent]; __weak MUFavouriteServerListController *ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [MUDatabase storeFavourite:srv]; dispatch_async(dispatch_get_main_queue(), ^{ [ws reloadFavourites]; }); });
 }
-
-#pragma mark -
-#pragma mark Add button target
-
-//
-// Action for someone clicking the '+' button on the Favourite Server listing.
-//
-- (void) addButtonClicked:(id)sender {
-    [self presentNewFavouriteDialog];
-}
-
-#pragma mark -
-#pragma mark Done button target (from Edit View)
-
-// Called when someone clicks 'Done' in a FavouriteServerEditViewController.
-- (void) doneButtonClicked:(id)sender {
-    MUFavouriteServerEditViewController *editView = sender;
-    MUFavouriteServer *newServer = [editView copyFavouriteFromContent];
-    __weak MUFavouriteServerListController *weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        [MUDatabase storeFavourite:newServer];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf reloadFavourites];
-        });
-    });
-}
-
 @end

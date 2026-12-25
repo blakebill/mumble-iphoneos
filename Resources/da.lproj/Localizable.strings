@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware-ekkoreduktion: Inaktiv (hovedtelefoner anbefales)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Hardware-ekkoreduktion: Tilgængelig på indbygget højttaler";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware-ekkoreduktion: Ikke tilgængelig på denne enhed (hovedtelefoner anbefales)";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "Brugerlydstyrke";
+"Reset" = "Nulstil";
+"Local Mute" = "Slå lyd fra lokalt";
+"View Comment" = "Vis kommentar";
+"View Avatar" = "Vis avatar";
+"You are muted — tap to unmute" = "Mikrofonen er slået fra — tryk for at slå til";

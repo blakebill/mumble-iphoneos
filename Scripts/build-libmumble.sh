@@ -1,9 +1,31 @@
 #!/bin/bash
-# Build one self-contained static XCFramework for device and Simulator.
+# Build libmumble.xcframework for device/Simulator, or pass --prepare-fmdb to apply the FMDB patch only.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+fmdb_root="$root/Dependencies/fmdb"
+patch_path="$root/Patches/fmdb-ios-modernization.patch"
+
+prepare_fmdb() {
+    if [[ ! -e "$fmdb_root/.git" ]]; then
+        echo "Initialize FMDB with git submodule update --init --recursive first." >&2
+        exit 1
+    fi
+    if git -C "$fmdb_root" apply --reverse --check "$patch_path" >/dev/null 2>&1; then
+        echo "FMDB integration patch is already applied."
+        return 0
+    fi
+    git -C "$fmdb_root" apply --check "$patch_path"
+    git -C "$fmdb_root" apply "$patch_path"
+    echo "Applied FMDB integration patch."
+}
+
+if [[ "${1:-}" == "--prepare-fmdb" ]]; then
+    prepare_fmdb
+    exit 0
+fi
+
 : "${VCPKG_ROOT:?Set VCPKG_ROOT to a bootstrapped vcpkg checkout}"
-bash "$root/Scripts/prepare-fmdb.sh"
+prepare_fmdb
 build_root="${LIBMUMBLE_BUILD_ROOT:-$root/build/libmumble}"
 source_root="$root/Dependencies/libmumble"
 mkdir -p "$build_root" "$root/Dependencies/Generated"
@@ -32,7 +54,6 @@ for platform in iphoneos iphonesimulator; do
     cp "$slice/src/proto/"*.pb.h "$slice/headers/"
     archives=("$slice/libmumble_library.a")
     while IFS= read -r archive; do
-        # These alternative runtimes/compiler tools duplicate protobuf symbols.
         case "$(basename "$archive")" in libprotobuf-lite.a|libprotoc.a) continue;; esac
         archives+=("$archive")
     done < <(find "$installed/$triplet/lib" "$slice/_deps" "$build_root/fetch/ipxx-build" -name '*.a' -type f 2>/dev/null || true)
@@ -51,5 +72,5 @@ for dependency in openssl opus protobuf abseil utf8-range speexdsp; do
 done
 cp "$build_root/fetch/ipxx-src/LICENSE" "$root/Dependencies/Generated/licenses/ipxx.txt"
 sed -n '1,/^#pragma once/p' "$build_root/fetch/quickpool-src/quickpool.hpp" | sed '$d; s@^// @@; s@^//$@@' > "$root/Dependencies/Generated/licenses/quickpool.txt"
-python3 "$root/Scripts/update-libmumble-licenses.py"
+bash "$root/Scripts/test.sh" licenses
 echo "Built $output"

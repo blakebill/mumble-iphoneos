@@ -1,4 +1,4 @@
-#include "MLHappyEyeballs.hpp"
+#import "MLHappyEyeballs.h"
 #include <arpa/inet.h>
 #include <cassert>
 #include <chrono>

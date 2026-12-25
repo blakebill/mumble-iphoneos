@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "Hardware Echo Cancellation: Inactive (headphones recommended)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "Hardware Echo Cancellation: Available on built-in speaker";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "User Volume";
+"Reset" = "Reset";
+"Local Mute" = "Local Mute";
+"View Comment" = "View Comment";
+"View Avatar" = "View Avatar";
+"You are muted — tap to unmute" = "You are muted — tap to unmute";

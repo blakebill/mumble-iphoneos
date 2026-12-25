@@ -166,9 +166,9 @@ void MUMessageStoreChecks(UIWindow *window,NSMutableArray<NSString *> *results){
 
     // 120Hz ProMotion Info.plist & Open-Source Legal notice checks
     Check([[NSBundle.mainBundle objectForInfoDictionaryKey:@"CADisableMinimumFrameDurationOnPhone"] boolValue],@"Info.plist is missing CADisableMinimumFrameDurationOnPhone for 120Hz ProMotion animations");
-    NSURL *legalURL=[NSBundle.mainBundle URLForResource:@"Legal" withExtension:@"html"];
-    NSString *legalHTML=legalURL ? [NSString stringWithContentsOfURL:legalURL encoding:NSUTF8StringEncoding error:nil] : nil;
-    Check([legalHTML containsString:@"SpoilerViewExample"] && [legalHTML containsString:@"MIT License"] && [legalHTML containsString:@"Telegram for iOS"],@"Bundled Legal.html is missing open-source attribution and licenses for Telegram/SpoilerViewExample");
+    NSURL *legalURL=[NSBundle.mainBundle URLForResource:@"Legal" withExtension:@"txt"];
+    NSString *legalText=legalURL ? [NSString stringWithContentsOfURL:legalURL encoding:NSUTF8StringEncoding error:nil] : nil;
+    Check([legalText containsString:@"SpoilerViewExample"] && [legalText containsString:@"MIT License"] && [legalText containsString:@"Telegram for iOS"],@"Bundled Legal.txt is missing open-source attribution and licenses for Telegram/SpoilerViewExample");
 
     // Zero-flash outgoing send flight & Telegram-iOS Invisible Ink particle reveal regression checks
     imsg.navigationController.view.frame=window.bounds;

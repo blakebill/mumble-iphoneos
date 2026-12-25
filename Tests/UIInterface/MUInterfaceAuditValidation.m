@@ -49,6 +49,8 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 + (void)deleteRecentServer:(MUFavouriteServer *)server;
 + (void)storeUsername:(NSString *)username forServerWithHostname:(NSString *)hostname port:(NSInteger)port;
 + (NSString *)usernameForServerWithHostname:(NSString *)hostname port:(NSInteger)port;
++ (NSDictionary<NSString *, NSNumber *> *)userVolumesForServerWithHostname:(NSString *)hostname port:(NSInteger)port;
++ (void)storeVolume:(float)volume forUserIdentity:(NSString *)identity hostname:(NSString *)hostname port:(NSInteger)port;
 @end
 
 
@@ -88,6 +90,10 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 - (void)opusCodecForceCELTModeChanged:(UISwitch *)sender;
 - (void)sidetoneStatusChanged:(UISwitch *)sidetoneSwitch;
 - (void)sidetoneVolumeChanged:(UISlider *)sidetoneSlider;
+- (void)rebuildModelArrayFromChannel:(MLChannel *)channel;
+- (NSInteger)indexForUser:(MLUser *)user;
+- (NSString *)statusForUser:(MLUser *)user;
+- (void)handleMutedSpeechToastTap:(id)sender;
 @end
 static NSMutableArray *results;
 void MUMessageStoreChecks(UIWindow *window,NSMutableArray<NSString *> *results);
@@ -1247,7 +1253,55 @@ static void CategoryOneRegressionChecks(UIWindow *window) {
   [(id)callServer cancelPushToTalk];
   Check(!MLAudio.sharedAudio.forceTransmit,@"cancelPushToTalk did not release forceTransmit");
 
-  [results addObject:@"PASS Category 1 and feature regressions: route picker, keyboard shortcuts, VAD hold, privacy and Live Activity metadata"];
+  // 8. Per-server user volume persistence, member long-press menu (volume/mute/DM/comment/avatar), and muted-speech toast
+  [MUDatabase storeVolume:1.5f forUserIdentity:@"h:audit-peer" hostname:@"vol-audit.invalid" port:64738];
+  NSDictionary<NSString *, NSNumber *> *savedVols=[MUDatabase userVolumesForServerWithHostname:@"VOL-AUDIT.INVALID." port:64738];
+  Check(fabsf(savedVols[@"h:audit-peer"].floatValue - 1.5f) < 0.01f,@"Per-server user volume did not persist case-insensitively");
+  [MUDatabase storeVolume:1.0f forUserIdentity:@"h:audit-peer" hostname:@"vol-audit.invalid" port:64738];
+  Check([MUDatabase userVolumesForServerWithHostname:@"vol-audit.invalid" port:64738][@"h:audit-peer"]==nil,@"Resetting volume to 100% did not clear DB override");
+
+  MLUser *peer=[MLUser new]; peer.session=2; peer.userName=@"Teammate"; peer.userHash=@"peerhash";
+  peer.comment=@"<p>Ready to raid</p>"; peer.textureHash=[NSData dataWithBytes:"abcd" length:4];
+  peer.channel=voiceModel.rootChannel;
+  [[voiceModel.rootChannel valueForKey:@"userStorage"] addObject:peer];
+  [[voiceModel valueForKey:@"_users"] setObject:peer forKey:@2];
+  [(id)callServer rebuildModelArrayFromChannel:voiceModel.rootChannel];
+  [callServer.tableView reloadData];
+  NSInteger peerRow=[(id)callServer indexForUser:peer];
+  Check(peerRow!=NSNotFound,@"Remote peer row missing from server list");
+  UIContextMenuConfiguration *ctx=[callServer tableView:callServer.tableView contextMenuConfigurationForRowAtIndexPath:[NSIndexPath indexPathForRow:peerRow inSection:0] point:CGPointZero];
+  Check(ctx!=nil,@"Long-press context menu missing for remote member row");
+  peer.localVolume=1.5f;
+  Check([[(id)callServer statusForUser:peer] containsString:@"150%"],@"User row status did not reflect custom 150% volume");
+  if (callServer.directMessageHandler) callServer.directMessageHandler(peer);
+  Wait(.1);
+  MUMessagesViewController *callMsgVC=[callRoot valueForKey:@"_messagesView"];
+  Check([callMsgVC valueForKey:@"_user"]==peer,@"Direct Message action did not target the selected member");
+
+  voiceUser.selfMuted=YES; voiceUser.selfDeafened=NO;
+  [NSNotificationCenter.defaultCenter postNotificationName:MLAudioMutedSpeechDetectedNotification object:MLAudio.sharedAudio];
+  Wait(.1);
+  UIView *mutedToast=[callRoot valueForKey:@"_mutedSpeechToast"];
+  Check([mutedToast isKindOfClass:UIButton.class] && !mutedToast.hidden && mutedToast.alpha>0.5,@"Muted speech Liquid Glass capsule button did not appear while self-muted");
+  [(UIButton *)mutedToast sendActionsForControlEvents:UIControlEventTouchUpInside];
+  Wait(.3);
+  Check(!voiceModel.requestedMute && mutedToast.hidden,@"Tapping muted speech toast did not unmute microphone and dismiss toast");
+
+  MULanServerListController *lanCtrl=[MULanServerListController new];
+  MULanServer *lanResolved=[[MULanServer alloc]initWithName:@"Office" hostName:@"office.local" port:64738];
+  [lanResolved setValue:@"Office\x1f_mumble._tcp\x1flocal." forKey:@"serviceKey"];
+  MULanServer *lanPending=[[MULanServer alloc]initWithName:@"Pending" hostName:nil port:0];
+  [lanPending setValue:@"Pending\x1f_mumble._tcp\x1flocal." forKey:@"serviceKey"];
+  NSMutableArray *lanArr=[lanCtrl valueForKey:@"_servers"]; NSMutableDictionary *lanMap=[lanCtrl valueForKey:@"_serversByKey"];
+  [lanArr addObjectsFromArray:@[lanResolved,lanPending]];
+  lanMap[@"Office\x1f_mumble._tcp\x1flocal."]=lanResolved; lanMap[@"Pending\x1f_mumble._tcp\x1flocal."]=lanPending;
+  [lanCtrl setValue:@YES forKey:@"_browsing"];
+  [lanCtrl pauseDiscovery];
+  Check(![[lanCtrl valueForKey:@"_browsing"] boolValue] && lanCtrl.discoveredServers.count==1 && [lanCtrl.discoveredServers.firstObject.name isEqualToString:@"Office"],@"pauseDiscovery did not preserve resolved LAN servers or prune unresolved placeholders");
+  [lanCtrl stopDiscovery];
+  Check(lanCtrl.discoveredServers.count==0,@"stopDiscovery did not clear LAN servers");
+
+  [results addObject:@"PASS Category 1 and feature regressions: route picker, keyboard shortcuts, VAD hold, privacy, member menu, volume, and muted-speech reminder"];
  } @finally {
   [MUConnectionController.sharedController setValue:@(MUConnectionStateIdle) forKey:@"_state"];
   [MUConnectionController.sharedController setValue:nil forKey:@"_connection"];

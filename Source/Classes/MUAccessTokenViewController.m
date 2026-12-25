@@ -1,215 +1,68 @@
 #import "MUInterface.h"
-// Copyright 2009-2011 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUAccessTokenViewController.h"
 #import "MUDatabase.h"
 
-@interface MUAccessTokenViewController () {
-    MLServerModel    *_model;
-    NSMutableArray   *_tokens;
-
-    NSString         *_tokenValue;
-    NSInteger        _editingRow;
-    
-    UITableViewCell  *_editingCell;
-    UITextField     *_editingField;
+@implementation MUAccessTokenViewController {
+    MLServerModel *_model; NSMutableArray *_tokens; NSString *_tokenValue;
+    NSInteger _editingRow; UITableViewCell *_editingCell; UITextField *_editingField;
 }
-- (void) editItemAtIndex:(NSInteger)row;
-- (void) finishEditingToken;
-@end
-
-@implementation MUAccessTokenViewController
-
-- (id) initWithServerModel:(MLServerModel *)model {
+- (id)initWithServerModel:(MLServerModel *)model {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _model = model;
-        _editingRow = -1;
-        // The draft belongs to this editor, not to an appearance transition.
-        _tokens = [[MUDatabase accessTokensForServerWithHostname:model.hostname port:model.port] mutableCopy] ?: [NSMutableArray new];
+        _model = model; _editingRow = -1;
+        _tokens = [[MUDatabase accessTokensForServerWithHostname:model.hostname port:model.port] mutableCopy] ?: [NSMutableArray array];
     }
     return self;
 }
-
-#pragma mark - View lifecycle
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-
-    [[self navigationItem] setTitle:NSLocalizedString(@"Access Tokens", nil)];
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-
-    UIBarButtonItem *addButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addButtonClicked:)];
-    [[self navigationItem] setRightBarButtonItem:addButton];
-    
-    UIBarButtonItem *doneButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(doneButtonClicked:)];
-    [[self navigationItem] setLeftBarButtonItem:doneButton];
-
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated]; MUConfigureDetailTable(self, NSLocalizedString(@"Access Tokens", nil));
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addButtonClicked:)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(doneButtonClicked:)];
 }
-
-- (void) viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    [self finishEditingToken];
-
-    [_model setAccessTokens:_tokens];
-
-    [MUDatabase storeAccessTokens:_tokens forServerWithHostname:[_model hostname] port:[_model port]];
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated]; [self finishEditingToken]; [_model setAccessTokens:_tokens];
+    [MUDatabase storeAccessTokens:_tokens forServerWithHostname:_model.hostname port:_model.port];
 }
-
-#pragma mark - Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _tokens.count; }
+- (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip { return _editingRow == -1; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.row == _editingRow) return _editingCell;
+    UITableViewCell *cell = MUDequeueStandardCell(tv, @"AccessTokenCell", UITableViewCellStyleDefault); NSString *tok = _tokens[ip.row];
+    cell.textLabel.textColor = tok.length ? UIColor.labelColor : UIColor.secondaryLabelColor;
+    cell.textLabel.text = tok.length ? tok : NSLocalizedString(@"(Empty)", nil); cell.selectionStyle = UITableViewCellSelectionStyleNone; return cell;
 }
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return [_tokens count];
+- (void)tableView:(UITableView *)tv commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip {
+    if (style == UITableViewCellEditingStyleDelete) { [_tokens removeObjectAtIndex:ip.row]; [tv deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationFade]; }
 }
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"AccessTokenCell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:CellIdentifier];
-        MUConfigureStandardCell(cell);
-    }
-    if ([indexPath row] == _editingRow) {
-        return _editingCell;
-    } else {
-        NSString *token = [_tokens objectAtIndex:[indexPath row]];
-        if ([token length] == 0) {
-            cell.textLabel.textColor = [UIColor secondaryLabelColor];
-            cell.textLabel.text = NSLocalizedString(@"(Empty)", nil);
-        } else {
-            cell.textLabel.textColor = [UIColor labelColor];
-            cell.textLabel.text = token;
-        }
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    }
-    return cell;
-}
-
-- (BOOL) tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (_editingRow != -1)
-        return NO;
-    return YES;
-}
-
-- (void) tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (editingStyle == UITableViewCellEditingStyleDelete) {
-        [_tokens removeObjectAtIndex:[indexPath row]];
-        [tableView deleteRowsAtIndexPaths:[NSArray arrayWithObject:indexPath] withRowAnimation:UITableViewRowAnimationFade];
-    }
-}
-
-#pragma mark - Table view delegate
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (_editingRow != -1)
-        return;
-    [self editItemAtIndex:[indexPath row]];
-    [self.tableView reloadRowsAtIndexPaths:[NSArray arrayWithObject:indexPath] withRowAnimation:UITableViewRowAnimationNone];
-}
-
-#pragma mark - Actions
-
-- (void) editItemAtIndex:(NSInteger)row {
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip { if (_editingRow == -1) { [self editItemAtIndex:ip.row]; [tv reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationNone]; } }
+- (void)editItemAtIndex:(NSInteger)row {
     if (row < 0 || row >= (NSInteger)_tokens.count) return;
-    _editingRow = row;
-
-    _tokenValue = [[_tokens objectAtIndex:row] copy];
-
-    _editingCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"AccessTokenEditingCell"];
-    MUConfigureStandardCell(_editingCell);
-    UITextField *editingField;
-    {
-        editingField = [[UITextField alloc] initWithFrame:CGRectMake(14.0, 0.0, _editingCell.frame.size.width-14.0, _editingCell.frame.size.height)];
-        editingField.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        editingField.adjustsFontForContentSizeCategory = YES;
-        editingField.accessibilityLabel = NSLocalizedString(@"Access Token", nil);
-        editingField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    }
-    [editingField setAutocorrectionType:UITextAutocorrectionTypeNo];
-    [editingField addTarget:self action:@selector(textFieldBeganEditing:) forControlEvents:UIControlEventEditingDidBegin];
-    [editingField addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
-    [editingField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
-    [editingField addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
-    [editingField setText:_tokenValue];
-    [editingField setReturnKeyType:UIReturnKeyDone];
-    _editingField = editingField;
-    [[_editingCell contentView] addSubview:editingField];
-
-    [editingField setTranslatesAutoresizingMaskIntoConstraints:NO];
-
-    UILayoutGuide *margins = _editingCell.contentView.layoutMarginsGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [editingField.leadingAnchor constraintEqualToAnchor:margins.leadingAnchor], [editingField.trailingAnchor constraintEqualToAnchor:margins.trailingAnchor],
-        [editingField.topAnchor constraintEqualToAnchor:margins.topAnchor], [editingField.bottomAnchor constraintEqualToAnchor:margins.bottomAnchor],
-        [_editingCell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:52]
-    ]];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_editingField == editingField && editingField.window) [editingField becomeFirstResponder];
-    });
+    _editingRow = row; _tokenValue = [_tokens[row] copy];
+    _editingCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"AccessTokenEditingCell"]; MUConfigureStandardCell(_editingCell);
+    UITextField *f = [UITextField new]; f.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody]; f.adjustsFontForContentSizeCategory = YES;
+    f.accessibilityLabel = NSLocalizedString(@"Access Token", nil); f.autocapitalizationType = UITextAutocapitalizationTypeNone; f.autocorrectionType = UITextAutocorrectionTypeNo;
+    f.text = _tokenValue; f.returnKeyType = UIReturnKeyDone;
+    [f addTarget:self action:@selector(textFieldEndedEditing:) forControlEvents:UIControlEventEditingDidEnd];
+    [f addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
+    [f addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
+    _editingField = f; [_editingCell.contentView addSubview:f]; MUPinEdges(f, _editingCell.contentView.layoutMarginsGuide, UIEdgeInsetsZero);
+    [_editingCell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (self->_editingField == f && f.window) [f becomeFirstResponder]; });
 }
-
-- (void) addButtonClicked:(id)sender {
-    if (_editingRow != -1)
-        return;
-    // Establish the table's initial snapshot before changing the backing array.
-    [self.tableView numberOfRowsInSection:0];
-    NSInteger insertRow = [_tokens count];
-    [_tokens addObject:@""];
-    [self editItemAtIndex:insertRow];
-    [self.tableView insertRowsAtIndexPaths:[NSArray arrayWithObject:[NSIndexPath indexPathForRow:insertRow inSection:0]] withRowAnimation:UITableViewRowAnimationBottom];
+- (void)addButtonClicked:(id)sender {
+    if (_editingRow != -1) return;
+    [self.tableView numberOfRowsInSection:0]; NSInteger row = _tokens.count; [_tokens addObject:@""];
+    [self editItemAtIndex:row]; [self.tableView insertRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]] withRowAnimation:UITableViewRowAnimationBottom];
 }
-
-- (void) doneButtonClicked:(id)sender {
-    [self finishEditingToken];
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
-#pragma mark -
-#pragma mark Text field actions
-
-- (void) textFieldBeganEditing:(UITextField *)sender {
-}
-
-- (void) textFieldEndedEditing:(UITextField *)sender {
-    if (sender == _editingField) [self finishEditingToken];
-}
-
-- (void) textFieldDidChange:(UITextField *)sender {
-    if (sender == _editingField) _tokenValue = [[sender text] copy];
-}
-
-- (void) textFieldDidEndOnExit:(UITextField *)sender {
-    if (sender == _editingField) [self finishEditingToken];
-}
-
-- (void) finishEditingToken {
+- (void)doneButtonClicked:(id)sender { [self finishEditingToken]; [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)textFieldEndedEditing:(UITextField *)s { if (s == _editingField) [self finishEditingToken]; }
+- (void)textFieldDidChange:(UITextField *)s { if (s == _editingField) _tokenValue = [s.text copy]; }
+- (void)textFieldDidEndOnExit:(UITextField *)s { if (s == _editingField) [self finishEditingToken]; }
+- (void)finishEditingToken {
     if (_editingRow < 0) return;
-    NSInteger row = _editingRow;
-    UITextField *field = _editingField;
-    if (row < (NSInteger)_tokens.count) _tokens[row] = field.text ?: _tokenValue ?: @"";
-    // Clear ownership before resigning: UIKit sends EditingDidEnd synchronously.
-    _editingRow = -1;
-    _editingField = nil;
-    _tokenValue = nil;
-    [field resignFirstResponder];
-    _editingCell = nil;
-    if (row < [self.tableView numberOfRowsInSection:0])
-        [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]] withRowAnimation:UITableViewRowAnimationNone];
+    NSInteger row = _editingRow; UITextField *f = _editingField;
+    if (row < (NSInteger)_tokens.count) _tokens[row] = f.text ?: _tokenValue ?: @"";
+    _editingRow = -1; _editingField = nil; _tokenValue = nil; [f resignFirstResponder]; _editingCell = nil;
+    if (row < [self.tableView numberOfRowsInSection:0]) [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:row inSection:0]] withRowAnimation:UITableViewRowAnimationNone];
 }
-
-
-
-
-
 @end

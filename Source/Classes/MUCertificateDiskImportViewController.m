@@ -1,442 +1,140 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "MUInterface.h"
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUCertificateDiskImportViewController.h"
 #import "MUCertificateController.h"
 #import "MUImage.h"
 
-static void ShowAlertDialog(UIViewController *presenter, NSString *title, NSString *msg) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
-        [presenter presentViewController:alert animated:YES completion:nil];
-    });
-}
-
 @interface MUCertificateDiskImportViewController () <UIDocumentPickerDelegate> {
-    NSMutableArray   *_diskCertificates;
-    NSMutableArray<NSURL *> *_certificateURLs;
-    NSURL            *_stagingDirectoryURL;
-    NSIndexPath      *_attemptIndexPath;
+    NSMutableArray *_diskCertificates; NSMutableArray<NSURL *> *_certificateURLs;
+    NSURL *_stagingDirectoryURL; NSIndexPath *_attemptIndexPath;
 }
-- (void) tryImportCertificateWithPassword:(NSString *)password;
-- (void) showPasswordDialog;
-- (void) removeAllDiskCertificates;
-- (void) showRemoveAlert;
-- (void) cleanupStagingDirectory;
 @end
 
 @implementation MUCertificateDiskImportViewController
-
-- (id) init {
-    UITableViewStyle style = UITableViewStyleInsetGrouped;
-    NSArray *documentDirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSError *err = nil;
-    NSString *documentsDir = documentDirs.firstObject;
-    NSArray *dirContents = documentsDir ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath:documentsDir error:&err] : nil;
-    NSMutableArray *diskCerts = [NSMutableArray array];
-    NSMutableArray<NSURL *> *certURLs = [NSMutableArray array];
-
-    if (documentsDir) {
-        for (NSString *fileName in dirContents) {
-            if ([fileName hasSuffix:@".pkcs12"] || [fileName hasSuffix:@".p12"] || [fileName hasSuffix:@".pfx"]) {
-                [diskCerts addObject:fileName];
-                [certURLs addObject:[NSURL fileURLWithPath:[documentsDir stringByAppendingPathComponent:fileName]]];
-            }
-        }
-    }
-    if ([diskCerts count] > 0) {
-        style = UITableViewStylePlain;
-    }
-
-    if ((self = [super initWithStyle:style])) {
-        _diskCertificates = diskCerts;
-        _certificateURLs = certURLs;
-    }
-
+- (id)init {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSMutableArray *names = [NSMutableArray array]; NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    for (NSString *fn in (docs ? [NSFileManager.defaultManager contentsOfDirectoryAtPath:docs error:nil] : nil))
+        if ([fn hasSuffix:@".pkcs12"] || [fn hasSuffix:@".p12"] || [fn hasSuffix:@".pfx"]) { [names addObject:fn]; [urls addObject:[NSURL fileURLWithPath:[docs stringByAppendingPathComponent:fn]]]; }
+    if ((self = [super initWithStyle:names.count ? UITableViewStylePlain : UITableViewStyleInsetGrouped])) { _diskCertificates = names; _certificateURLs = urls; }
     return self;
 }
-
-- (void)dealloc {
-    [self cleanupStagingDirectory];
-}
-
+- (void)dealloc { [self cleanupStagingDirectory]; }
 - (NSURL *)ensureStagingDirectory {
     if (_stagingDirectoryURL) return _stagingDirectoryURL;
-    NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:[NSString stringWithFormat:@"cert-import-%@", NSUUID.UUID.UUIDString] isDirectory:YES];
-    NSDictionary *attributes = @{
-        NSFilePosixPermissions: @0700,
-        NSFileProtectionKey: NSFileProtectionCompleteUnlessOpen
-    };
-    if ([NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:attributes error:nil]) {
-        _stagingDirectoryURL = folder;
-    }
+    NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:[NSString stringWithFormat:@"cert-import-%@", NSUUID.UUID.UUIDString] isDirectory:YES];
+    if ([NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions: @0700, NSFileProtectionKey: NSFileProtectionCompleteUnlessOpen} error:nil]) _stagingDirectoryURL = dir;
     return _stagingDirectoryURL;
 }
-
 - (void)cleanupStagingDirectory {
-    NSURL *staging = _stagingDirectoryURL;
-    if (!staging) return;
-    _stagingDirectoryURL = nil;
-    NSString *stagingPath = staging.standardizedURL.path;
-    for (NSInteger i = (NSInteger)_certificateURLs.count - 1; i >= 0; --i) {
-        NSString *itemPath = _certificateURLs[i].standardizedURL.path;
-        if ([itemPath hasPrefix:stagingPath]) {
-            [_certificateURLs removeObjectAtIndex:(NSUInteger)i];
-            if ((NSUInteger)i < _diskCertificates.count) [_diskCertificates removeObjectAtIndex:(NSUInteger)i];
-        }
-    }
-    [NSFileManager.defaultManager removeItemAtURL:staging error:nil];
+    NSURL *st = _stagingDirectoryURL; if (!st) return;
+    _stagingDirectoryURL = nil; NSString *pfx = st.standardizedURL.path;
+    for (NSInteger i = (NSInteger)_certificateURLs.count - 1; i >= 0; --i)
+        if ([_certificateURLs[i].standardizedURL.path hasPrefix:pfx]) { [_certificateURLs removeObjectAtIndex:(NSUInteger)i]; if ((NSUInteger)i < _diskCertificates.count) [_diskCertificates removeObjectAtIndex:(NSUInteger)i]; }
+    [NSFileManager.defaultManager removeItemAtURL:st error:nil];
 }
-
-#pragma mark - View lifecycle
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-
-    if (self.tableView.style == UITableViewStyleInsetGrouped) {
-        self.tableView.backgroundView = nil;
-    } else {
-        {
-            self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-        }
-    }
-
-    NSString *iTunesImport = NSLocalizedString(@"Import Certificates", nil);
-    [[self navigationItem] setTitle:iTunesImport];
-
-    UIBarButtonItem *doneButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(doneClicked:)];
-    [[self navigationItem] setLeftBarButtonItem:doneButton];
-
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated]; MUConfigureTable(self.tableView); self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    if (self.tableView.style == UITableViewStyleInsetGrouped) self.tableView.backgroundView = nil; else self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.navigationItem.title = NSLocalizedString(@"Import Certificates", nil);
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(doneClicked:)];
     [self updateDocumentActions];
 }
-
 - (void)updateDocumentActions {
     UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(importFromFiles:)];
     if (_diskCertificates.count) {
-        UIBarButtonItem *actions = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(actionClicked:)];
-        self.navigationItem.rightBarButtonItems = @[add, actions];
-
+        self.navigationItem.rightBarButtonItems = @[add, [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction target:self action:@selector(actionClicked:)]];
         self.contentUnavailableConfiguration = nil;
     } else {
         self.navigationItem.rightBarButtonItems = @[add];
         UIContentUnavailableConfiguration *empty = [UIContentUnavailableConfiguration emptyConfiguration];
-        empty.image = [UIImage systemImageNamed:@"doc.badge.plus"];
-        empty.text = NSLocalizedString(@"Import Certificates", nil);
+        empty.image = [UIImage systemImageNamed:@"doc.badge.plus"]; empty.text = NSLocalizedString(@"Import Certificates", nil);
         empty.secondaryText = NSLocalizedString(@"Choose a certificate file (.p12 or .pfx).", nil);
-        __weak MUCertificateDiskImportViewController *controller = self;
-        empty.buttonProperties.primaryAction = [UIAction actionWithTitle:NSLocalizedString(@"Choose File", nil) image:nil identifier:nil handler:^(UIAction *action) { [controller importFromFiles:nil]; }];
+        __weak MUCertificateDiskImportViewController *ws = self;
+        empty.buttonProperties.primaryAction = MUMakeAction(NSLocalizedString(@"Choose File", nil), nil, 0, UIMenuElementStateOff, ^{ [ws importFromFiles:nil]; });
         self.contentUnavailableConfiguration = empty;
     }
-
 }
 - (void)importFromFiles:(id)sender {
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePKCS12] asCopy:YES];
-    picker.delegate = self;
-    picker.shouldShowFileExtensions = YES;
-    [self presentViewController:picker animated:YES completion:nil];
-
+    UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypePKCS12] asCopy:YES];
+    p.delegate = self; p.shouldShowFileExtensions = YES; [self presentViewController:p animated:YES completion:nil];
 }
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    if (self.isBeingDismissed || self.navigationController.isBeingDismissed) {
-        [self cleanupStagingDirectory];
+- (void)viewDidDisappear:(BOOL)animated { [super viewDidDisappear:animated]; if (self.isBeingDismissed || self.navigationController.isBeingDismissed) [self cleanupStagingDirectory]; }
+- (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *src = urls.firstObject; if (!src) return;
+    NSURL *dir = [self ensureStagingDirectory];
+    if (!dir) { MUShowSimpleAlert(self, NSLocalizedString(@"Import Failed", nil), NSLocalizedString(@"Mumble was unable to import the certificate.", nil)); return; }
+    BOOL scoped = [src startAccessingSecurityScopedResource];
+    NSString *name = src.lastPathComponent.length ? src.lastPathComponent : @"Certificate.p12";
+    NSURL *dst = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@", NSUUID.UUID.UUIDString, name]];
+    NSError *err = nil; BOOL ok = [NSFileManager.defaultManager copyItemAtURL:src toURL:dst error:&err];
+    if (scoped) [src stopAccessingSecurityScopedResource];
+    if (!ok) { MUShowSimpleAlert(self, NSLocalizedString(@"Import Failed", nil), err.localizedDescription); return; }
+    [_diskCertificates addObject:name]; [_certificateURLs addObject:dst]; [self updateDocumentActions]; [self.tableView reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _diskCertificates.count; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return UITableViewAutomaticDimension; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = MUDequeueStandardCell(tv, @"DiskCertificateCell", UITableViewCellStyleDefault);
+    cell.imageView.image = [MUImage symbolNamed:@"checkmark.seal" pointSize:24]; cell.textLabel.text = _diskCertificates[ip.row]; return cell;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip { _attemptIndexPath = ip; [self tryImportCertificateWithPassword:nil]; }
+
+- (void)tryImportCertificateWithPassword:(NSString *)password {
+    NSInteger row = _attemptIndexPath.row; if (!_attemptIndexPath || row < 0 || (NSUInteger)row >= _certificateURLs.count) return;
+    NSURL *url = _certificateURLs[(NSUInteger)row];
+    NSArray *chain = [MLCertificate certificatesWithPKCS12:[NSData dataWithContentsOfURL:url] password:password];
+    if (!chain.count) { [self showPasswordDialog]; [self.tableView deselectRowAtIndexPath:_attemptIndexPath animated:YES]; return; }
+    NSString *errTitle = NSLocalizedString(@"Import Error", nil), *xferPw = NSUUID.UUID.UUIDString;
+    NSData *p12 = [chain[0] exportPKCS12WithPassword:xferPw];
+    if (!p12) { MUShowSimpleAlert(self, errTitle, NSLocalizedString(@"Mumble was unable to export the specified certificate.", @"Error shown when when the conversion from PKCS12 to DER-encoded X.509 fails.")); [self.tableView deselectRowAtIndexPath:_attemptIndexPath animated:YES]; return; }
+    for (NSUInteger i = 1; i < chain.count; i++) {
+        SecCertificateRef sc = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)[chain[i] certificate]);
+        OSStatus ie = sc ? SecItemAdd((__bridge CFDictionaryRef)@{(__bridge id)kSecValueRef: (__bridge id)sc, (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly}, NULL) : errSecDecode;
+        if (!sc || (ie != noErr && ie != errSecDuplicateItem)) MUShowSimpleAlert(self, errTitle, NSLocalizedString(@"Mumble was unable to import one of the intermediate certificates in the certificate chain.", nil));
+        if (sc) CFRelease(sc);
     }
-}
-
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *source = urls.firstObject;
-    if (!source) return;
-    NSURL *folder = [self ensureStagingDirectory];
-    if (!folder) { ShowAlertDialog(self, NSLocalizedString(@"Import Failed", nil), NSLocalizedString(@"Mumble was unable to import the certificate.", nil)); return; }
-    BOOL scoped = [source startAccessingSecurityScopedResource];
-    NSString *displayName = source.lastPathComponent.length ? source.lastPathComponent : @"Certificate.p12";
-    NSString *stagedName = [NSString stringWithFormat:@"%@-%@", NSUUID.UUID.UUIDString, displayName];
-    NSURL *destination = [folder URLByAppendingPathComponent:stagedName];
-    NSError *error = nil;
-    BOOL copied = [NSFileManager.defaultManager copyItemAtURL:source toURL:destination error:&error];
-    if (scoped) [source stopAccessingSecurityScopedResource];
-    if (!copied) { ShowAlertDialog(self, NSLocalizedString(@"Import Failed", nil), error.localizedDescription); return; }
-    [_diskCertificates addObject:displayName];
-    [_certificateURLs addObject:destination];
-    [self updateDocumentActions];
-    [self.tableView reloadData];
-}
-
-#pragma mark - Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
-}
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return [_diskCertificates count];
-}
-
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"DiskCertificateCell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:CellIdentifier];
-        MUConfigureStandardCell(cell);
+    OSStatus err = noErr; NSData *ref = nil;
+    if ([MUCertificateController importIdentityFromPKCS12Data:p12 password:xferPw persistentRef:&ref status:&err]) {
+        [MUCertificateController notifyCertificatesChanged];
+        NSError *rmErr = nil; if (![NSFileManager.defaultManager removeItemAtURL:url error:&rmErr]) MUShowSimpleAlert(self, errTitle, rmErr.localizedFailureReason);
+        [self.tableView deselectRowAtIndexPath:_attemptIndexPath animated:YES];
+        [_diskCertificates removeObjectAtIndex:(NSUInteger)row]; [_certificateURLs removeObjectAtIndex:(NSUInteger)row];
+        [self.tableView deleteRowsAtIndexPaths:@[_attemptIndexPath] withRowAnimation:UITableViewRowAnimationFade]; [self updateDocumentActions]; return;
     }
-
-    [[cell imageView] setImage:[MUImage symbolNamed:@"checkmark.seal" pointSize:24]];
-    [[cell textLabel] setText:[_diskCertificates objectAtIndex:[indexPath row]]];
-    [cell setAccessoryType:UITableViewCellAccessoryNone];
-    [cell setSelectionStyle:UITableViewCellSelectionStyleDefault];
-
-    return cell;
+    if (err == errSecAuthFailed) [self showPasswordDialog];
+    else if (err == errSecDecode) MUShowSimpleAlert(self, errTitle, @"Unable to decode PKCS12 file");
+    else if (err == errSecDuplicateItem || (err == noErr && !ref)) MUShowSimpleAlert(self, errTitle, NSLocalizedString(@"A certificate with the same name already exist.", @"Error body when adding a certificate fails because of a subject name clash."));
+    else MUShowSimpleAlert(self, errTitle, err != noErr ? [NSString stringWithFormat:NSLocalizedString(@"Mumble was unable to import the certificate.\nError Code: %li", @"Generic import error (with error code) for iTunes Import."), (long)err] : NSLocalizedString(@"Mumble was unable to import the certificate.", @"Generic import error for iTunes Import."));
+    [self.tableView deselectRowAtIndexPath:_attemptIndexPath animated:YES];
 }
-
-- (CGFloat) tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return UITableViewAutomaticDimension;
+- (void)showPasswordDialog {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Enter Password", @"Title for certificate import password unlock UIAlertController.") message:NSLocalizedString(@"The certificate is protected by a password. Please enter it below:", @"Body text for certificate import password unlock UIAlertController.") preferredStyle:UIAlertControllerStyleAlert];
+    __weak UIAlertController *wa = a;
+    [a addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.secureTextEntry = YES; }];
+    [a addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self tryImportCertificateWithPassword:wa.textFields.firstObject.text]; }]];
+    MUPresentTextFieldAlert(self, a);
 }
-
-#pragma mark - Table view delegate
-
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-
-    _attemptIndexPath = indexPath;
-
-    [self tryImportCertificateWithPassword:nil];
-}
-
-#pragma mark - Import logic
-
-- (void) tryImportCertificateWithPassword:(NSString *)password {
-    NSInteger row = _attemptIndexPath.row;
-    if (!_attemptIndexPath || row < 0 || (NSUInteger)row >= _certificateURLs.count) return;
-    NSURL *pkcs12URL = _certificateURLs[(NSUInteger)row];
-    NSData *pkcs12Data = [NSData dataWithContentsOfURL:pkcs12URL];
-
-    NSArray *chain = [MLCertificate certificatesWithPKCS12:pkcs12Data password:password];
-    if ([chain count] == 0) {
-        [self showPasswordDialog];
-        [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-        return;
-    }
-
-    MLCertificate *leaf = [chain objectAtIndex:0];
-    NSString *transferPassword = [[NSUUID UUID] UUIDString];
-    NSData *transformedPkcs12Data = [leaf exportPKCS12WithPassword:transferPassword];
-    if (transformedPkcs12Data == nil) {
-        ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil),
-                        NSLocalizedString(@"Mumble was unable to export the specified certificate.",
-                                          @"Error shown when when the conversion from PKCS12 to DER-encoded X.509 fails."));
-        [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-        return;
-    }
-
-    NSDictionary *dict = [NSDictionary dictionaryWithObjectsAndKeys:transferPassword, (__bridge id)kSecImportExportPassphrase, nil];
-    CFArrayRef importedItems = NULL;
-    OSStatus err = SecPKCS12Import((__bridge CFDataRef)transformedPkcs12Data, (__bridge CFDictionaryRef)dict, &importedItems);
-    NSArray *items = CFBridgingRelease(importedItems);
-
-    if (err == errSecSuccess && [items count] > 0) {
-        // Add all elements except the leaf certificate to the keychain
-        for (int i = 1; i < [chain count]; i++) {
-            MLCertificate *cert = [chain objectAtIndex:i];
-            SecCertificateRef secCert = SecCertificateCreateWithData(NULL, (__bridge CFDataRef)[cert certificate]);
-            if (secCert == NULL) {
-                ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil),
-                                NSLocalizedString(@"Mumble was unable to import one of the intermediate certificates in the certificate chain.", nil));
-                continue;
-            }
-
-            NSDictionary *op = [NSDictionary dictionaryWithObjectsAndKeys:
-                                (__bridge id)secCert, (__bridge id)kSecValueRef,
-                                (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, (__bridge id)kSecAttrAccessible, nil];
-            err = SecItemAdd((__bridge CFDictionaryRef)op, NULL);
-            if (err != noErr) {
-                if (err == errSecDuplicateItem) {
-                    // Duplicates are OK in this case.
-                } else {
-                    ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil),
-                                    NSLocalizedString(@"Mumble was unable to import one of the intermediate certificates in the certificate chain.", nil));
-                }
-            }
-
-            CFRelease(secCert);
-        }
-
-        // Get the SecIdentityRef, and add it to the keychain
-        NSDictionary *pkcsDict = [items objectAtIndex:0];
-        id identity = [pkcsDict objectForKey:(__bridge id)kSecImportItemIdentity];
-        NSDictionary *op = [NSDictionary dictionaryWithObjectsAndKeys:
-                            identity, (__bridge id)kSecValueRef,
-                            (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, (__bridge id)kSecAttrAccessible,
-                            (__bridge id)kCFBooleanTrue, (__bridge id)kSecReturnPersistentRef, nil];
-        CFTypeRef persistentResult = NULL;
-        err = SecItemAdd((__bridge CFDictionaryRef)op, &persistentResult);
-        NSData *data = CFBridgingRelease(persistentResult);
-        if (err == noErr && data != nil) {
-            // Success!
-            // Now, check if there's already a default certificate set.
-            if ([MUCertificateController defaultCertificate] == nil) {
-                [MUCertificateController setDefaultCertificateByPersistentRef:data];
-            }
-            [MUCertificateController notifyCertificatesChanged];
-
-            // Remove the staged/disk file
-            NSError *errObj = nil;
-            if ([[NSFileManager defaultManager] removeItemAtURL:pkcs12URL error:&errObj] == NO) {
-                ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil), [errObj localizedFailureReason]);
-            }
-
-            [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-            [_diskCertificates removeObjectAtIndex:(NSUInteger)row];
-            [_certificateURLs removeObjectAtIndex:(NSUInteger)row];
-            [[self tableView] deleteRowsAtIndexPaths:[NSArray arrayWithObject:_attemptIndexPath] withRowAnimation:UITableViewRowAnimationFade];
-            [self updateDocumentActions];
-            return;
-        } else if (err == errSecDuplicateItem || (err == noErr && data == nil)) {
-            ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil),
-                            // todo(mkrautz): Keep in sync with MUCertificateCreationView: refactor!
-                            NSLocalizedString(@"A certificate with the same name already exist.",
-                                              @"Error body when adding a certificate fails because of a subject name clash."));
-        } else {
-            NSString *msg = [NSString stringWithFormat:
-                                NSLocalizedString(@"Mumble was unable to import the certificate.\nError Code: %li",
-                                                  @"Generic import error (with error code) for iTunes Import."), (long int)err];
-            ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil), msg);
-        }
-
-        [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-
-    } else if (err == errSecAuthFailed) {
-        [self showPasswordDialog];
-        [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-    } else if (err == errSecDecode) {
-        ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil), @"Unable to decode PKCS12 file");
-        [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-    } else {
-        NSString *msg = NSLocalizedString(@"Mumble was unable to import the certificate.",
-                                          @"Generic import error for iTunes Import.");
-        ShowAlertDialog(self, NSLocalizedString(@"Import Error", nil), msg);
-        [[self tableView] deselectRowAtIndexPath:_attemptIndexPath animated:YES];
-    }
-}
-
-- (void) showPasswordDialog {
-    NSString *title = NSLocalizedString(@"Enter Password", @"Title for certificate import password unlock UIAlertController.");
-    NSString *msg = NSLocalizedString(@"The certificate is protected by a password. Please enter it below:",
-                                      @"Body text for certificate import password unlock UIAlertController.");
-    UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                       message:msg
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-
-    __weak UIAlertController *weakAlert = alertCtrl;
-    [alertCtrl addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-        [textField setSecureTextEntry:YES];
-    }];
-
-    [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil)
-                                                   style:UIAlertActionStyleCancel
-                                                 handler:nil]];
-    [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil)
-                                                   style:UIAlertActionStyleDefault
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        [self tryImportCertificateWithPassword:weakAlert.textFields.firstObject.text];
-    }]];
-
-    MUPresentTextFieldAlert(self, alertCtrl);
-
-}
-
-- (void) removeAllDiskCertificates {
+- (void)removeAllDiskCertificates {
     for (NSInteger i = (NSInteger)_certificateURLs.count - 1; i >= 0; --i) {
-        NSError *err = nil;
-        NSURL *url = _certificateURLs[(NSUInteger)i];
-        NSString *fn = (NSUInteger)i < _diskCertificates.count ? _diskCertificates[(NSUInteger)i] : url.lastPathComponent;
-        if (![NSFileManager.defaultManager removeItemAtURL:url error:&err] && err && err.code != NSFileNoSuchFileError) {
-            NSString *title = NSLocalizedString(@"Unable to remove file",
-                                                @"Certificate import file removal error title.");
-            NSString *msg = [NSString stringWithFormat:
-                                NSLocalizedString(@"File '%@' could not be deleted: %@",
-                                                  @"Certificate import file removal error body."),
-                                    fn, [err localizedDescription]];
-
-            UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                               message:msg
-                                                                        preferredStyle:UIAlertControllerStyleAlert];
-
-            [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil)
-                                                           style:UIAlertActionStyleCancel
-                                                         handler:nil]];
-
-            [self presentViewController:alertCtrl animated:YES completion:nil];
-        } else {
-            [_certificateURLs removeObjectAtIndex:(NSUInteger)i];
-            if ((NSUInteger)i < _diskCertificates.count) [_diskCertificates removeObjectAtIndex:(NSUInteger)i];
-        }
+        NSError *err = nil; NSURL *url = _certificateURLs[(NSUInteger)i]; NSString *fn = (NSUInteger)i < _diskCertificates.count ? _diskCertificates[(NSUInteger)i] : url.lastPathComponent;
+        if (![NSFileManager.defaultManager removeItemAtURL:url error:&err] && err && err.code != NSFileNoSuchFileError)
+            MUShowSimpleAlert(self, NSLocalizedString(@"Unable to remove file", @"Certificate import file removal error title."), [NSString stringWithFormat:NSLocalizedString(@"File '%@' could not be deleted: %@", @"Certificate import file removal error body."), fn, err.localizedDescription]);
+        else { [_certificateURLs removeObjectAtIndex:(NSUInteger)i]; if ((NSUInteger)i < _diskCertificates.count) [_diskCertificates removeObjectAtIndex:(NSUInteger)i]; }
     }
-    [self updateDocumentActions];
-    [self.tableView reloadData];
+    [self updateDocumentActions]; [self.tableView reloadData];
 }
-
-#pragma mark - Actions
-
-- (void) doneClicked:(id)sender {
-    [self cleanupStagingDirectory];
-    [self dismissViewControllerAnimated:YES completion:nil];
+- (void)doneClicked:(id)sender { [self cleanupStagingDirectory]; [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)showRemoveAlert {
+    MUShowConfirmAlert(self, NSLocalizedString(@"Remove Importable Certificates", @"Title for remove all importable certificates UIAlertController."), NSLocalizedString(@"Are you sure you want to delete all importable certificates?\n\nCertificates already imported into Mumble will not be touched.", @"Body for remove all importable certificates UIAlertController"), NSLocalizedString(@"No", nil), NSLocalizedString(@"Yes", nil), UIAlertActionStyleDefault, ^{ [self removeAllDiskCertificates]; });
 }
-
-- (void) showRemoveAlert {
-    NSString *title = NSLocalizedString(@"Remove Importable Certificates",
-                                        @"Title for remove all importable certificates UIAlertController.");
-    NSString *msg = NSLocalizedString(@"Are you sure you want to delete all importable certificates?\n\n"
-                                      @"Certificates already imported into Mumble will not be touched.",
-                                      @"Body for remove all importable certificates UIAlertController");
-
-    UIAlertController *alertCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                       message:msg
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-
-    [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"No", nil)
-                                                   style:UIAlertActionStyleCancel
-                                                 handler:nil]];
-    [alertCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Yes", nil)
-                                                   style:UIAlertActionStyleDefault
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        [self removeAllDiskCertificates];
-    }]];
-
-    [self presentViewController:alertCtrl animated:YES completion:nil];
-
+- (void)actionClicked:(id)sender {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:NSLocalizedString(@"Import Actions", @"Title for action sheet for iTunes Import.") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    MUConfigurePopoverForSender(sheet, self.view, sender);
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Remove All", @"Remove all importable certificates action.") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self showRemoveAlert]; }]];
+    [self presentViewController:sheet animated:YES completion:nil];
 }
-
-- (void) actionClicked:(id)sender {
-    NSString *title = NSLocalizedString(@"Import Actions", @"Title for action sheet for iTunes Import.");
-
-    UIAlertController *sheetCtrl = [UIAlertController alertControllerWithTitle:title
-                                                                       message:nil
-                                                                preferredStyle:UIAlertControllerStyleActionSheet];
-    if ([sender isKindOfClass:UIBarButtonItem.class]) {
-        sheetCtrl.popoverPresentationController.sourceItem = sender;
-    } else {
-        sheetCtrl.popoverPresentationController.sourceView = self.view;
-        sheetCtrl.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
-        sheetCtrl.popoverPresentationController.permittedArrowDirections = 0;
-    }
-
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Cancel", nil)
-                                                   style:UIAlertActionStyleCancel
-                                                 handler:nil]];
-    [sheetCtrl addAction: [UIAlertAction actionWithTitle:NSLocalizedString(@"Remove All",
-                                                                           @"Remove all importable certificates action.")
-                                                   style:UIAlertActionStyleDestructive
-                                                 handler:^(UIAlertAction * _Nonnull action) {
-        [self showRemoveAlert];
-    }]];
-
-    [self presentViewController:sheetCtrl animated:YES completion:nil];
-
-}
-
 @end

@@ -1,62 +1,15 @@
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUFavouriteServer.h"
-
-@interface MUFavouriteServer () {
-    NSInteger  _pkey;
-    NSString   *_displayName;
-    NSString   *_hostName;
-    NSUInteger _port;
-    NSString   *_userName;
-    NSString   *_password;
-}
-@end
-
 @implementation MUFavouriteServer
-
-@synthesize primaryKey         = _pkey;
-@synthesize displayName        = _displayName;
-@synthesize hostName           = _hostName;
-@synthesize port               = _port;
-@synthesize userName           = _userName;
-@synthesize password           = _password;
-
-- (id) initWithDisplayName:(NSString *)displayName hostName:(NSString *)hostName port:(NSUInteger)port userName:(NSString *)userName password:(NSString *)passWord {
-    self = [super init];
-    if (self == nil)
-        return nil;
-
-    _pkey = -1;
-    _displayName = [displayName copy];
-    _hostName = [hostName copy];
-    _port = port;
-    _userName = [userName copy];
-    _password = [passWord copy];
-
+- (id)initWithDisplayName:(NSString *)d hostName:(NSString *)h port:(NSUInteger)p userName:(NSString *)u password:(NSString *)pw {
+    if ((self = [super init])) { _primaryKey = -1; _displayName = [d copy]; _hostName = [h copy]; _port = p; _userName = [u copy]; _password = [pw copy]; }
     return self;
 }
-
-- (id) init {
-    return [self initWithDisplayName:nil hostName:nil port:0 userName:nil password:nil];
+- (id)init { return [self initWithDisplayName:nil hostName:nil port:0 userName:nil password:nil]; }
+- (id)copyWithZone:(NSZone *)zone {
+    MUFavouriteServer *c = [[MUFavouriteServer alloc] initWithDisplayName:_displayName hostName:_hostName port:_port userName:_userName password:_password];
+    if (self.hasPrimaryKey) c.primaryKey = _primaryKey;
+    return c;
 }
-
-- (id) copyWithZone:(NSZone *)zone {
-    MUFavouriteServer *favServ = [[MUFavouriteServer alloc] initWithDisplayName:_displayName hostName:_hostName port:_port userName:_userName password:_password];
-    if ([self hasPrimaryKey])
-        [favServ setPrimaryKey:[self primaryKey]];
-    return favServ;
-}
-
-- (BOOL) hasPrimaryKey {
-    return _pkey != -1;
-}
-
-- (NSComparisonResult) compare:(MUFavouriteServer *)favServ {
-    NSString *lhs = _displayName ?: _hostName ?: @"";
-    NSString *rhs = [favServ displayName] ?: [favServ hostName] ?: @"";
-    return [lhs localizedCaseInsensitiveCompare:rhs];
-}
-
+- (BOOL)hasPrimaryKey { return _primaryKey != -1; }
+- (NSComparisonResult)compare:(MUFavouriteServer *)o { return [(_displayName ?: _hostName ?: @"") localizedCaseInsensitiveCompare:(o.displayName ?: o.hostName ?: @"")]; }
 @end

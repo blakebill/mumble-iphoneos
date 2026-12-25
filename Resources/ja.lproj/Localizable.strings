@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "ハードウェアエコー除去：無効（ヘッドホン推奨）";
 "Hardware Echo Cancellation: Available on built-in speaker" = "ハードウェアエコー除去：内蔵スピーカーで利用可能";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "ハードウェアエコー除去：このデバイスでは非対応（ヘッドホン推奨）";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "個別音量";
+"Reset" = "リセット";
+"Local Mute" = "ローカルミュート";
+"View Comment" = "コメントを表示";
+"View Avatar" = "アバターを表示";
+"You are muted — tap to unmute" = "マイクがミュート中です — タップして解除";

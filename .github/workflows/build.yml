@@ -12,15 +12,11 @@ jobs:
           test "$(uname -m)" = arm64
           xcodebuild -version
       - name: Check project integrity
-        run: python3 Scripts/check-project-integrity.py
-      - name: Test text messages
-        run: bash Scripts/test-text-messages.sh
-      - name: Test audio capture buffers
-        run: bash Scripts/test-audio-buffers.sh
-      - name: Test adaptive voice jitter buffer
-        run: bash Scripts/test-jitter-buffer.sh
+        run: bash Scripts/test.sh integrity
+      - name: Run unit tests
+        run: bash Scripts/test.sh unit
       - name: Check translations
-        run: python3 Scripts/check-localizations.py
+        run: bash Scripts/test.sh localizations
       - name: Install build tools
         run: brew install cmake ninja pkgconf
       - name: Bootstrap pinned vcpkg
@@ -35,7 +31,7 @@ jobs:
           path: ~/.cache/vcpkg/archives
           key: libmumble-vcpkg-${{ runner.os }}-${{ hashFiles('Dependencies/libmumble/vcpkg.json', 'Scripts/vcpkg-triplets/*') }}
       - name: Test backend
-        run: bash Scripts/test-libmumble.sh
+        run: bash Scripts/test.sh backend
       - name: Build libmumble XCFramework
         run: bash Scripts/build-libmumble.sh
       - name: Build iPhone application
@@ -46,11 +42,11 @@ jobs:
         run: xcodebuild -project Mumble.xcodeproj -scheme Mumble -configuration Debug -sdk iphonesimulator -derivedDataPath "$RUNNER_TEMP/mumble-simulator" PRODUCT_BUNDLE_IDENTIFIER=com.rubycore.mumble.audio-lifecycle-tests CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
       - name: Prepare Simulator runtime
         run: |
-          if ! xcrun simctl list runtimes --json | python3 -c 'import json,sys; sys.exit(not any(r.get("isAvailable") and ".iOS-" in r["identifier"] and int(r["version"].split(".")[0]) >= 27 for r in json.load(sys.stdin)["runtimes"]))'; then
+          if ! bash Scripts/test.sh check-runtime; then
             xcodebuild -downloadPlatform iOS -architectureVariant arm64
           fi
       - name: Test audio recovery, server lists, interface and Duo
-        run: bash Scripts/test-simulator.sh "$RUNNER_TEMP/mumble-simulator/Build/Products/Debug-iphonesimulator/Mumble.app" "$RUNNER_TEMP/mumble-reports"
+        run: bash Scripts/test.sh simulator "$RUNNER_TEMP/mumble-simulator/Build/Products/Debug-iphonesimulator/Mumble.app" "$RUNNER_TEMP/mumble-reports"
       - name: Upload Simulator diagnostics
         if: always()
         uses: actions/upload-artifact@v7

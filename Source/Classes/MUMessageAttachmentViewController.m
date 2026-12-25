@@ -1,115 +1,34 @@
-#import "MUInterface.h"
-// Copyright 2009-2012 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+// Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUMessageAttachmentViewController.h"
 #import "MUImageViewController.h"
 #import "MUImage.h"
-
-@interface MUMessageAttachmentViewController () {
-    NSArray *_links;
-    NSArray *_images;
-    MUImageLoader _imageLoader;
-    NSUInteger _imageCount;
-}
-@end
-
-@implementation MUMessageAttachmentViewController
-
+#import "MUInterface.h"
+@implementation MUMessageAttachmentViewController { NSArray *_links, *_images; MUImageLoader _imageLoader; NSUInteger _imageCount; }
 - (id)initWithImages:(NSArray *)images andLinks:(NSArray *)links imageCount:(NSUInteger)count imageLoader:(MUImageLoader)loader {
-    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _images = images;
-        _links = links;
-        _imageLoader=[loader copy];
-        _imageCount=count;
-    }
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) { _images = images; _links = links; _imageLoader = [loader copy]; _imageCount = count; }
     return self;
 }
-
-#pragma mark - View lifecycle
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-
-    self.navigationItem.title = NSLocalizedString(@"Attachments", nil);
-    
-    self.tableView.backgroundView = nil;
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-}
-
-#pragma mark - Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return _imageCount > 0 ? 2 : 1;
-}
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    BOOL hasImages = _imageCount > 0;
-    if (hasImages && section == 0) {
-        return 1;
-    }
-    return [_links count];
-}
-
-- (NSString *) tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    BOOL hasImages = _imageCount > 0;
-    if (hasImages && section == 0) {
-        return NSLocalizedString(@"Images", nil);
-    }
-    return NSLocalizedString(@"Links", nil);
-}
-
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"Cell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:CellIdentifier];
-        MUConfigureStandardCell(cell);
-    }
-    
-    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-
-    BOOL hasImages = _imageCount > 0;
-    if (hasImages && [indexPath section] == 0) {
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; MUConfigureDetailTable(self, NSLocalizedString(@"Attachments", nil)); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return _imageCount > 0 ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return (_imageCount > 0 && s == 0) ? 1 : _links.count; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return (_imageCount > 0 && s == 0) ? NSLocalizedString(@"Images", nil) : NSLocalizedString(@"Links", nil); }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = MUDequeueStandardCell(tv, @"Cell", UITableViewCellStyleSubtitle);
+    if (_imageCount > 0 && path.section == 0) {
         UIImage *img = _images.firstObject;
-        UIImage *round = img ? [MUImage tableViewCellImageFromImage:img] : [UIImage systemImageNamed:@"photo.on.rectangle"];
-        [cell.imageView setImage:round];
+        cell.imageView.image = img ? [MUImage tableViewCellImageFromImage:img] : [UIImage systemImageNamed:@"photo.on.rectangle"];
         cell.textLabel.text = NSLocalizedString(@"Images", nil);
-        NSString *detailText = NSLocalizedString(@"1 image", nil);
-        if (_imageCount > 1)
-            detailText = [NSString stringWithFormat:NSLocalizedString(@"%lu images", nil), (unsigned long)_imageCount];
-        cell.detailTextLabel.text = detailText;
+        cell.detailTextLabel.text = _imageCount > 1 ? [NSString stringWithFormat:NSLocalizedString(@"%lu images", nil), (unsigned long)_imageCount] : NSLocalizedString(@"1 image", nil);
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        cell.imageView.image = nil;
-        NSString *urlStr = [_links objectAtIndex:[indexPath row]];
-        NSURL *url = [NSURL URLWithString:urlStr];
-        cell.textLabel.text = [url host];
-        cell.detailTextLabel.text = urlStr;
+        cell.imageView.image = nil; NSString *urlStr = _links[path.row];
+        cell.textLabel.text = [NSURL URLWithString:urlStr].host; cell.detailTextLabel.text = urlStr;
     }
-
     return cell;
 }
-
-#pragma mark - Table view delegate
-
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    BOOL hasImages = _imageCount > 0;
-    if (hasImages && [indexPath section] == 0) {
-        MUImageViewController *imgViewController = _imageLoader ? [[MUImageViewController alloc] initWithImageLoader:_imageLoader] : [[MUImageViewController alloc] initWithImages:_images];
-        [self.navigationController pushViewController:imgViewController animated:YES];
-    } else if ((NSUInteger)indexPath.row < _links.count) {
-        NSURL *url = [NSURL URLWithString:_links[(NSUInteger)indexPath.row]];
-        if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-    }
-
-    [self.tableView deselectRowAtIndexPath:indexPath animated:YES];
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)path {
+    if (_imageCount > 0 && path.section == 0) [self.navigationController pushViewController:(_imageLoader ? [[MUImageViewController alloc] initWithImageLoader:_imageLoader] : [[MUImageViewController alloc] initWithImages:_images]) animated:YES];
+    else if ((NSUInteger)path.row < _links.count) { NSURL *u = [NSURL URLWithString:_links[(NSUInteger)path.row]]; if (u) [UIApplication.sharedApplication openURL:u options:@{} completionHandler:nil]; }
+    [tv deselectRowAtIndexPath:path animated:YES];
 }
-
 @end

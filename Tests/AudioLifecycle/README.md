@@ -3,7 +3,7 @@
 Build the Debug Simulator app, boot an arm64 iOS 27 Simulator, then run:
 
 ```sh
-bash Scripts/test-audio-lifecycle.sh /path/to/Debug-iphonesimulator/Mumble.app
+bash Scripts/test.sh simulator audio-async /path/to/Debug-iphonesimulator/Mumble.app
 ```
 
 The runner copies the application into a separate bundle and loads a test-only
@@ -23,7 +23,7 @@ does not wait for the visual delay.
 The standalone memory/FIFO tests need no Simulator or audio hardware:
 
 ```sh
-bash Scripts/test-audio-buffers.sh
+bash Scripts/test.sh unit
 ```
 
 These verify four-buffer reuse over 100,000 callbacks, full-queue protection,

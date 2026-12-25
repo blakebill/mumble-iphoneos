@@ -1,47 +1,25 @@
-// Copyright 2009-2011 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+// Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUUserStateAcessoryView.h"
 #import "MUImage.h"
-
 #import "MLClient.h"
-
+enum { MUUserBadgeTagBase = 0x555300 };
 @implementation MUUserStateAcessoryView
-
-+ (UIView *) viewForUser:(MLUser *)user {
-    const CGFloat iconHeight = 24;
-    const CGFloat iconWidth = 22;
-    NSMutableArray *states = [NSMutableArray array];
-    NSMutableArray<UIColor *> *colors = [NSMutableArray array];
-    if (user.isAuthenticated)
-        { [states addObject:@"checkmark.seal.fill"]; [colors addObject:UIColor.secondaryLabelColor]; }
-    if (user.isSelfDeafened || user.isDeafened)
-        { [states addObject:@"speaker.slash.fill"]; [colors addObject:UIColor.systemRedColor]; }
-    if (user.isSuppressed)
-        { [states addObject:@"mic.badge.xmark"]; [colors addObject:UIColor.systemRedColor]; }
-    else if (user.isSelfMuted || user.isMuted)
-        { [states addObject:@"mic.slash.fill"]; [colors addObject:UIColor.systemRedColor]; }
-    else if (user.isLocalMuted)
-        { [states addObject:@"mic.slash"]; [colors addObject:UIColor.secondaryLabelColor]; }
-    if (user.isPrioritySpeaker)
-        { [states addObject:@"star.fill"]; [colors addObject:UIColor.secondaryLabelColor]; }
-    if (!states.count) return nil;
-
-    CGFloat widthOffset = [states count] * iconWidth;
-    UIView *stateView = [[UIView alloc] initWithFrame:CGRectMake(0.0f, 0.0f, widthOffset, iconHeight)];
-    stateView.accessibilityElementsHidden = YES;
-    for (NSUInteger index = 0; index < states.count; index++) {
-        UIImage *img = [[MUImage symbolNamed:states[index] pointSize:16] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        UIImageView *imgView = [[UIImageView alloc] initWithImage:img];
-        imgView.tintColor = colors[index];
-        imgView.contentMode = UIViewContentModeScaleAspectFit;
-        widthOffset -= iconWidth;
-        imgView.frame = CGRectMake(ceilf(widthOffset), 2.0f, iconWidth, iconHeight - 4.0f);
-        [stateView addSubview:imgView];
++ (UIView *)updateView:(UIView *)existing forUser:(MLUser *)u {
+    static UIImage *imgs[6]; static dispatch_once_t once;
+    dispatch_once(&once, ^{ NSString *nm[6] = {@"checkmark.seal.fill", @"speaker.slash.fill", @"mic.badge.xmark", @"mic.slash.fill", @"mic.slash", @"star.fill"}; for (int i = 0; i < 6; i++) imgs[i] = [[MUImage symbolNamed:nm[i] pointSize:16] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]; });
+    uint8_t s[4], n = 0; NSInteger m = 0;
+    if (u.isAuthenticated) { s[n++] = 0; m |= 1; }
+    if (u.isSelfDeafened || u.isDeafened) { s[n++] = 1; m |= 2; }
+    if (u.isSuppressed) { s[n++] = 2; m |= 4; } else if (u.isSelfMuted || u.isMuted) { s[n++] = 3; m |= 8; } else if (u.isLocalMuted) { s[n++] = 4; m |= 16; }
+    if (u.isPrioritySpeaker) { s[n++] = 5; m |= 32; }
+    if (!n) return nil;
+    NSInteger tag = MUUserBadgeTagBase | m; if (existing && existing.tag == tag) return existing;
+    UIView *v = (existing && (existing.tag & ~0x3F) == MUUserBadgeTagBase) ? existing : [[UIView alloc] initWithFrame:CGRectZero];
+    v.frame = CGRectMake(0, 0, n * 22, 24); v.tag = tag; v.accessibilityElementsHidden = YES; NSArray<UIView *> *subs = v.subviews;
+    for (int i = 0; i < n; i++) {
+        UIImageView *iv = (i < (int)subs.count) ? (UIImageView *)subs[(NSUInteger)i] : ({ UIImageView *x = [UIImageView new]; x.contentMode = UIViewContentModeScaleAspectFit; [v addSubview:x]; x; });
+        iv.hidden = NO; iv.image = imgs[s[i]]; iv.tintColor = (s[i] >= 1 && s[i] <= 3) ? UIColor.systemRedColor : UIColor.secondaryLabelColor; iv.frame = CGRectMake((n - 1 - i) * 22, 2, 22, 20);
     }
-
-    return stateView;
+    for (NSUInteger i = n; i < subs.count; i++) subs[i].hidden = YES; return v;
 }
-
-@end
++ (UIView *)viewForUser:(MLUser *)u { return [self updateView:nil forUser:u]; } @end

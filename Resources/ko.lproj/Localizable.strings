@@ -340,3 +340,12 @@
 "Hardware Echo Cancellation: Inactive (headphones recommended)" = "하드웨어 에코 제거: 비활성(헤드폰 권장)";
 "Hardware Echo Cancellation: Available on built-in speaker" = "하드웨어 에코 제거: 내장 스피커에서 사용 가능";
 "Hardware Echo Cancellation: Unavailable on this device (headphones recommended)" = "하드웨어 에코 제거: 이 기기에서 지원되지 않음(헤드폰 권장)";
+
+
+/* Member controls and muted speech reminder */
+"User Volume" = "사용자 음량";
+"Reset" = "초기화";
+"Local Mute" = "로컬 음소거";
+"View Comment" = "코멘트 보기";
+"View Avatar" = "아바타 보기";
+"You are muted — tap to unmute" = "마이크가 음소거 상태입니다 — 탭하여 해제";

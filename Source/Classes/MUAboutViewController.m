@@ -1,70 +1,32 @@
-// Use of this source code is governed by the BSD-style license in LICENSE.
-
 #import "MUAboutViewController.h"
 #import "MULegalViewController.h"
+#import "MUInterface.h"
 
 @implementation MUAboutViewController
-
-- (id)init {
-    return [super initWithStyle:UITableViewStyleInsetGrouped];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = NSLocalizedString(@"About", nil);
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 56;
-    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self.tableView deselectRowAtIndexPath:self.tableView.indexPathForSelectedRow animated:animated];
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 1 : 4;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"aboutItem"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"aboutItem"];
-    UIListContentConfiguration *content;
-    if (indexPath.section == 0) {
-        content = [UIListContentConfiguration subtitleCellConfiguration];
-        content.text = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
-        content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1];
-        NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-        content.secondaryText = [NSString stringWithFormat:@"%@\n%@", version, NSLocalizedString(@"Low latency, high quality voice chat", nil)];
-        content.secondaryTextProperties.numberOfLines = 0;
-        content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        cell.accessoryType = UITableViewCellAccessoryNone;
+- (id)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = NSLocalizedString(@"About", nil); MUConfigureTable(self.tableView); }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView deselectRowAtIndexPath:self.tableView.indexPathForSelectedRow animated:animated]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : 4; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"aboutItem"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"aboutItem"];
+    UIListContentConfiguration *c = ip.section == 0 ? [UIListContentConfiguration subtitleCellConfiguration] : [UIListContentConfiguration cellConfiguration];
+    if (ip.section == 0) {
+        c.text = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]; c.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1];
+        c.secondaryText = [NSString stringWithFormat:@"%@\n%@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"], NSLocalizedString(@"Low latency, high quality voice chat", nil)];
+        c.secondaryTextProperties.numberOfLines = 0; c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone; cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
-        content = [UIListContentConfiguration cellConfiguration];
-        content.text = @[NSLocalizedString(@"Website", nil), NSLocalizedString(@"Legal", nil), NSLocalizedString(@"Support", nil), NSLocalizedString(@"Privacy Policy", nil)][indexPath.row];
-        content.image = [UIImage systemImageNamed:@[@"globe", @"doc.text", @"questionmark.circle", @"hand.raised"][indexPath.row]];
-        content.imageProperties.tintColor = UIColor.labelColor;
-        content.imageProperties.reservedLayoutSize = CGSizeMake(28, 28);
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        c.text = @[NSLocalizedString(@"Website", nil), NSLocalizedString(@"Legal", nil), NSLocalizedString(@"Support", nil), NSLocalizedString(@"Privacy Policy", nil)][ip.row];
+        c.image = [UIImage systemImageNamed:@[@"globe", @"doc.text", @"questionmark.circle", @"hand.raised"][ip.row]];
+        c.imageProperties.tintColor = UIColor.labelColor; c.imageProperties.reservedLayoutSize = CGSizeMake(28, 28);
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault; cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
-    cell.contentConfiguration = content;
-    return cell;
+    cell.contentConfiguration = c; return cell;
 }
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section != 1) return;
-    if (indexPath.row == 1) {
-        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:[MULegalViewController new]];
-        [self presentViewController:navigation animated:YES completion:nil];
-    } else {
-        NSString *address = indexPath.row == 0 ? @"https://github.com/blakebill/mumble-iphoneos" : indexPath.row == 3 ? @"https://rubycore.pages.dev/en/mumble/privacy/" : @"https://github.com/blakebill/mumble-iphoneos/issues";
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:address] options:@{} completionHandler:nil];
-    }
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES]; if (ip.section != 1) return;
+    if (ip.row == 1) [self presentViewController:[[UINavigationController alloc] initWithRootViewController:[MULegalViewController new]] animated:YES completion:nil];
+    else [UIApplication.sharedApplication openURL:[NSURL URLWithString:@[@"https://github.com/blakebill/mumble-iphoneos", @"", @"https://github.com/blakebill/mumble-iphoneos/issues", @"https://rubycore.pages.dev/en/mumble/privacy/"][ip.row]] options:@{} completionHandler:nil];
 }
-
 @end

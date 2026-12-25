@@ -1,224 +1,82 @@
-// Copyright 2009-2012 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+// Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUMessageRecipientViewController.h"
 #import "MUUserStateAcessoryView.h"
 #import "MUImage.h"
+#import "MUInterface.h"
 #import "MUServerTableViewCell.h"
-
-@interface MUMessageRecipientViewController () {
-    MLServerModel                                 *_serverModel;
-    NSMutableArray                                *_modelItems;
-    NSMutableDictionary                           *_userIndexMap;
-    __weak id<MUMessageRecipientViewControllerDelegate> _delegate;
-    BOOL _refreshScheduled;
+@implementation MUMessageRecipientViewController {
+    MLServerModel *_serverModel; NSMutableArray *_modelItems; NSMutableDictionary *_userIndexMap;
+    __weak id<MUMessageRecipientViewControllerDelegate> _delegate; BOOL _refreshScheduled;
 }
-- (void) rebuildModelArrayFromChannel:(MLChannel *)channel;
-- (void) addChannelTreeToModel:(MLChannel *)channel indentLevel:(NSInteger)indentLevel;
-@end
-
-@implementation MUMessageRecipientViewController
-
-- (id) initWithServerModel:(MLServerModel *)model {
-    if ((self = [super initWithStyle:UITableViewStylePlain])) {
-        _serverModel = model;
-        [_serverModel addDelegate:self];
-    }
-    return self;
+- (id)initWithServerModel:(MLServerModel *)model { if ((self = [super initWithStyle:UITableViewStylePlain])) { _serverModel = model; [_serverModel addDelegate:self]; } return self; }
+- (void)dealloc { [_serverModel removeDelegate:self]; }
+- (id<MUMessageRecipientViewControllerDelegate>)delegate { return _delegate; }
+- (void)setDelegate:(id<MUMessageRecipientViewControllerDelegate>)delegate { _delegate = delegate; }
+- (void)rebuildModelArrayFromChannel:(MLChannel *)channel { _modelItems = [NSMutableArray array]; _userIndexMap = [NSMutableDictionary dictionary]; if (channel) [self addChannelTreeToModel:channel indentLevel:0]; }
+- (void)addChannelTreeToModel:(MLChannel *)channel indentLevel:(NSInteger)indent {
+    [_modelItems addObject:@[@(indent), channel]];
+    for (MLUser *u in channel.users) { _userIndexMap[@(u.session)] = @(_modelItems.count); [_modelItems addObject:@[@(indent + 1), u]]; }
+    for (MLChannel *ch in channel.channels) [self addChannelTreeToModel:ch indentLevel:indent + 1];
 }
-
-- (void) dealloc {
-    [_serverModel removeDelegate:self];
-}
-
-- (id<MUMessageRecipientViewControllerDelegate>) delegate {
-    return _delegate;
-}
-
-- (void) setDelegate:(id<MUMessageRecipientViewControllerDelegate>)delegate {
-    _delegate = delegate;
-}
-
-- (void) rebuildModelArrayFromChannel:(MLChannel *)channel {
-    _modelItems = [[NSMutableArray alloc] init];
-    _userIndexMap = [[NSMutableDictionary alloc] init];
-    if (channel) [self addChannelTreeToModel:channel indentLevel:0];
-}
-
-- (void) addChannelTreeToModel:(MLChannel *)channel indentLevel:(NSInteger)indentLevel {
-    [_modelItems addObject:[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInteger:indentLevel], @"indentLevel", channel, @"object", nil]];
-
-    for (MLUser *user in [channel users]) {
-        [_userIndexMap setObject:[NSNumber numberWithUnsignedInteger:[_modelItems count]] forKey:[NSNumber numberWithUnsignedInteger:[user session]]];
-        [_modelItems addObject:[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInteger:indentLevel+1], @"indentLevel", user, @"object", nil]];
-    }
-    for (MLChannel *chan in [channel channels]) {
-        [self addChannelTreeToModel:chan indentLevel:indentLevel+1];
-    }
-}
-
-- (NSInteger) indexForUser:(MLUser *)user {
-    if (!user) return NSNotFound;
-    NSNumber *index = _userIndexMap[@(user.session)];
-    return index ? 1 + index.integerValue : NSNotFound;
-}
-
+- (NSInteger)indexForUser:(MLUser *)user { NSNumber *i = user ? _userIndexMap[@(user.session)] : nil; return i ? 1 + i.integerValue : NSNotFound; }
 - (void)reloadUser:(MLUser *)user {
     if (!self.viewIfLoaded.window) return;
-    NSInteger row = [self indexForUser:user];
-    if (row == NSNotFound) return;
+    NSInteger row = [self indexForUser:user]; if (row == NSNotFound) return;
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
     if (!cell || ![cell.contentConfiguration isKindOfClass:UIListContentConfiguration.class]) return;
     cell.accessoryView = [MUUserStateAcessoryView viewForUser:user];
-    UIListContentConfiguration *content = [(UIListContentConfiguration *)cell.contentConfiguration copy];
-    content.image = [MUImage userTalkSymbolForState:user.talkState];
-    content.imageProperties.tintColor = [MUImage userTalkColorForState:user.talkState];
-    cell.contentConfiguration = content;
+    UIListContentConfiguration *c = [(UIListContentConfiguration *)cell.contentConfiguration copy];
+    c.image = [MUImage userTalkSymbolForState:user.talkState]; c.imageProperties.tintColor = [MUImage userTalkColorForState:user.talkState];
+    cell.contentConfiguration = c;
 }
 - (void)scheduleRefresh {
     if (!self.viewIfLoaded.window || _refreshScheduled) return;
-    _refreshScheduled = YES;
-    __weak MUMessageRecipientViewController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        MUMessageRecipientViewController *controller = weakSelf;
-        if (!controller || !controller->_refreshScheduled) return;
-        controller->_refreshScheduled = NO;
-        if (!controller.viewIfLoaded.window) return;
-        [controller rebuildModelArrayFromChannel:controller->_serverModel.rootChannel];
-        [controller.tableView reloadData];
-    });
+    _refreshScheduled = YES; __weak MUMessageRecipientViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ MUMessageRecipientViewController *c = weakSelf; if (!c || !c->_refreshScheduled) return; c->_refreshScheduled = NO; if (!c.viewIfLoaded.window) return; [c rebuildModelArrayFromChannel:c->_serverModel.rootChannel]; [c.tableView reloadData]; });
 }
-
-#pragma mark - View lifecycle
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    _refreshScheduled = NO;
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 48;
-    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-
-    self.navigationItem.title = NSLocalizedString(@"Message Recipient", nil);
-
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated]; _refreshScheduled = NO;
+    MUConfigureDetailTable(self, NSLocalizedString(@"Message Recipient", nil)); self.tableView.estimatedRowHeight = 48;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancelClicked:)];
-
-    [self rebuildModelArrayFromChannel:[_serverModel rootChannel]];
-    [self.tableView reloadData];
+    [self rebuildModelArrayFromChannel:_serverModel.rootChannel]; [self.tableView reloadData];
 }
-
-- (void) viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-}
-
-- (void) viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    _refreshScheduled = NO;
-}
-
-- (void) viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-}
-
-#pragma mark - Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
-}
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 1 + [_modelItems count];
-}
-
-- (void) tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    cell.backgroundColor = [UIColor systemBackgroundColor];
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    MUServerTableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"MUMessageRecipientCell"];
-    if (!cell) cell = [[MUServerTableViewCell alloc] initWithReuseIdentifier:@"MUMessageRecipientCell"];
-    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
-    NSInteger indent = 0;
-    BOOL bold = indexPath.row == 0;
-    cell.channelRow = YES;
-    cell.accessoryView = nil;
-    content.imageProperties.tintColor = UIColor.secondaryLabelColor;
-    if (!indexPath.row) {
-        content.text = NSLocalizedString(@"Current Channel", nil);
-        content.image = [MUImage channelSymbolForCurrentChannel:YES];
-    } else {
-        NSDictionary *item = _modelItems[indexPath.row - 1]; id object = item[@"object"];
-        indent = [item[@"indentLevel"] integerValue];
-        if ([object isKindOfClass:MLChannel.class]) {
-            MLChannel *channel = object; content.text = channel.channelName;
-            bold = channel == _serverModel.connectedUser.channel;
-            content.image = [MUImage channelSymbolForCurrentChannel:bold];
-        } else {
-            MLUser *user = object; content.text = user.userName; content.image = [MUImage userTalkSymbolForState:user.talkState];
-            content.imageProperties.tintColor = [MUImage userTalkColorForState:user.talkState];
-            bold = user == _serverModel.connectedUser; cell.channelRow = NO;
-            cell.accessoryView = [MUUserStateAcessoryView viewForUser:user];
-        }
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; _refreshScheduled = NO; }
+- (void)cancelClicked:(id)sender { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return 1 + _modelItems.count; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)p { return UITableViewAutomaticDimension; }
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)c forRowAtIndexPath:(NSIndexPath *)p { c.backgroundColor = UIColor.systemBackgroundColor; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)path {
+    MUServerTableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"MUMessageRecipientCell"] ?: [[MUServerTableViewCell alloc] initWithReuseIdentifier:@"MUMessageRecipientCell"];
+    UIListContentConfiguration *c = [UIListContentConfiguration cellConfiguration];
+    NSInteger indent = 0; BOOL bold = !path.row; cell.channelRow = YES; cell.accessoryView = nil; c.imageProperties.tintColor = UIColor.secondaryLabelColor;
+    if (!path.row) { c.text = NSLocalizedString(@"Current Channel", nil); c.image = [MUImage channelSymbolForCurrentChannel:YES]; }
+    else {
+        NSArray *item = _modelItems[path.row - 1]; indent = [item[0] integerValue]; id obj = item[1];
+        if ([obj isKindOfClass:MLChannel.class]) { MLChannel *ch = obj; c.text = ch.channelName; bold = ch == _serverModel.connectedUser.channel; c.image = [MUImage channelSymbolForCurrentChannel:bold]; }
+        else { MLUser *u = obj; c.text = u.userName; c.image = [MUImage userTalkSymbolForState:u.talkState]; c.imageProperties.tintColor = [MUImage userTalkColorForState:u.talkState]; bold = u == _serverModel.connectedUser; cell.channelRow = NO; cell.accessoryView = [MUUserStateAcessoryView viewForUser:u]; }
     }
-    content.textProperties.font = [UIFont preferredFontForTextStyle:bold ? UIFontTextStyleHeadline : UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
-    content.textProperties.numberOfLines = 0;
-    content.imageProperties.maximumSize = CGSizeMake(40, 24); content.imageProperties.reservedLayoutSize = CGSizeMake(40, 24);
-    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 16 + indent * 14, 10, 16); content.imageToTextPadding = 8;
-    cell.contentConfiguration = content; cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    return cell;
+    c.textProperties.font = [UIFont preferredFontForTextStyle:bold ? UIFontTextStyleHeadline : UIFontTextStyleBody compatibleWithTraitCollection:self.traitCollection];
+    c.textProperties.numberOfLines = 0; c.imageProperties.maximumSize = c.imageProperties.reservedLayoutSize = CGSizeMake(40, 24);
+    c.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 16 + indent * 14, 10, 16); c.imageToTextPadding = 8;
+    cell.contentConfiguration = c; cell.selectionStyle = UITableViewCellSelectionStyleDefault; return cell;
 }
-
-#pragma mark - Table view delegate
-
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([indexPath row] == 0) {
-        [_delegate messageRecipientViewControllerDidSelectCurrentChannel:self];
-    } else if ((NSUInteger)(indexPath.row - 1) < _modelItems.count) {
-        NSDictionary *dict = _modelItems[(NSUInteger)(indexPath.row - 1)];
-        id object = dict[@"object"];
-        if ([object isKindOfClass:[MLChannel class]]) {
-            [_delegate messageRecipientViewController:self didSelectChannel:object];
-        } else if ([object isKindOfClass:[MLUser class]]) {
-            [_delegate messageRecipientViewController:self didSelectUser:object];
-        }
-    }
-
-    [self.tableView deselectRowAtIndexPath:indexPath animated:YES];
-    [self dismissViewControllerAnimated:YES completion:nil];
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)path {
+    if (!path.row) [_delegate messageRecipientViewControllerDidSelectCurrentChannel:self];
+    else if ((NSUInteger)(path.row - 1) < _modelItems.count) { id o = _modelItems[(NSUInteger)(path.row - 1)][1]; if ([o isKindOfClass:MLChannel.class]) [_delegate messageRecipientViewController:self didSelectChannel:o]; else if ([o isKindOfClass:MLUser.class]) [_delegate messageRecipientViewController:self didSelectUser:o]; }
+    [tv deselectRowAtIndexPath:path animated:YES]; [self dismissViewControllerAnimated:YES completion:nil];
 }
-
-#pragma mark - Actions
-
-- (void) cancelClicked:(id)sender {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
-#pragma mark - MLServerModel delegate
-
-- (void)serverModel:(MLServerModel *)model joinedServerAsUser:(MLUser *)user { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model userJoined:(MLUser *)user { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model userLeft:(MLUser *)user { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model userTalkStateChanged:(MLUser *)user { [self reloadUser:user]; }
-- (void)serverModel:(MLServerModel *)model userRenamed:(MLUser *)user { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model channelAdded:(MLChannel *)channel { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model channelRemoved:(MLChannel *)channel { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model channelMoved:(MLChannel *)channel { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model channelRenamed:(MLChannel *)channel { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model channelPositionChanged:(MLChannel *)channel { [self scheduleRefresh]; }
-- (void)serverModel:(MLServerModel *)model userMoved:(MLUser *)user toChannel:(MLChannel *)channel fromChannel:(MLChannel *)previous byUser:(MLUser *)actor { [self scheduleRefresh]; }
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath { return UITableViewAutomaticDimension; }
-
-- (void) serverModel:(MLServerModel *)model userSelfMuteDeafenStateChanged:(MLUser *)user {
-    [self reloadUser:user];
-}
-
-- (void) serverModel:(MLServerModel *)model userMuteStateChanged:(MLUser *)user {
-    [self reloadUser:user];
-}
-
+- (void)serverModel:(MLServerModel *)m joinedServerAsUser:(MLUser *)u { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m userJoined:(MLUser *)u { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m userLeft:(MLUser *)u { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m userRenamed:(MLUser *)u { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m channelAdded:(MLChannel *)c { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m channelRemoved:(MLChannel *)c { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m channelMoved:(MLChannel *)c { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m channelRenamed:(MLChannel *)c { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m channelPositionChanged:(MLChannel *)c { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m userMoved:(MLUser *)u toChannel:(MLChannel *)c fromChannel:(MLChannel *)p byUser:(MLUser *)a { [self scheduleRefresh]; }
+- (void)serverModel:(MLServerModel *)m userTalkStateChanged:(MLUser *)u { [self reloadUser:u]; }
+- (void)serverModel:(MLServerModel *)m userSelfMuteDeafenStateChanged:(MLUser *)u { [self reloadUser:u]; }
+- (void)serverModel:(MLServerModel *)m userMuteStateChanged:(MLUser *)u { [self reloadUser:u]; }
 @end

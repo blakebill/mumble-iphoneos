@@ -1,59 +1,28 @@
-// Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUCertificateCreationProgressView.h"
+#import "MUInterface.h"
 
-@implementation MUCertificateCreationProgressView {
-    NSString *_identityName, *_emailAddress;
-}
-- (id)initWithName:(NSString *)name email:(NSString *)email {
-    if ((self = [super init])) { _identityName = [name copy]; _emailAddress = [email copy]; }
-    return self;
-}
+@implementation MUCertificateCreationProgressView { NSString *_identityName, *_emailAddress; }
+- (id)initWithName:(NSString *)name email:(NSString *)email { if ((self = [super init])) { _identityName = [name copy]; _emailAddress = [email copy]; } return self; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = NSLocalizedString(@"Generating Certificate", nil);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    self.navigationItem.hidesBackButton = YES;
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    UIImageView *symbol = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.badge.checkmark"]];
-    symbol.contentMode = UIViewContentModeScaleAspectFit;
-    symbol.tintColor = UIColor.systemBlueColor;
-    symbol.accessibilityElementsHidden = YES;
-    UIActivityIndicatorView *activity = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
-    [activity startAnimating];
-    UILabel *name = [UILabel new], *email = [UILabel new], *status = [UILabel new];
-    name.text = _identityName;
-    email.text = _emailAddress;
-    email.hidden = !_emailAddress.length;
-    status.text = NSLocalizedString(@"Please Wait...", nil);
-    for (UILabel *label in @[name, email, status]) {
-        label.font = [UIFont preferredFontForTextStyle:label == name ? UIFontTextStyleHeadline : UIFontTextStyleBody];
-        label.adjustsFontForContentSizeCategory = YES;
-        label.numberOfLines = 0;
-        label.textAlignment = NSTextAlignmentCenter;
-        label.textColor = label == name ? UIColor.labelColor : UIColor.secondaryLabelColor;
-    }
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[symbol, name, email, activity, status]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.alignment = UIStackViewAlignmentCenter;
-    stack.spacing = 20;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    UIScrollView *scroll = [UIScrollView new];
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:scroll]; [scroll addSubview:stack];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    NSLayoutConstraint *center = [stack.centerYAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerYAnchor];
-    center.priority = UILayoutPriorityDefaultHigh;
+    self.title = NSLocalizedString(@"Generating Certificate", nil); self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.navigationItem.hidesBackButton = YES; self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    UIImageView *sym = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"person.crop.circle.badge.checkmark"]];
+    sym.contentMode = UIViewContentModeScaleAspectFit; sym.tintColor = UIColor.systemBlueColor; sym.accessibilityElementsHidden = YES;
+    UIActivityIndicatorView *act = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge]; [act startAnimating];
+    UILabel *name = MUMakeLabel(0, NSTextAlignmentCenter, UIColor.labelColor, NO), *email = MUMakeLabel(0, NSTextAlignmentCenter, UIColor.secondaryLabelColor, !_emailAddress.length), *status = MUMakeLabel(0, NSTextAlignmentCenter, UIColor.secondaryLabelColor, NO);
+    name.text = _identityName; email.text = _emailAddress; status.text = NSLocalizedString(@"Please Wait...", nil);
+    for (UILabel *l in @[name, email, status]) { l.font = [UIFont preferredFontForTextStyle:l == name ? UIFontTextStyleHeadline : UIFontTextStyleBody]; l.adjustsFontForContentSizeCategory = YES; }
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[sym, name, email, act, status]];
+    stack.axis = UILayoutConstraintAxisVertical; stack.alignment = UIStackViewAlignmentCenter; stack.spacing = 20; stack.translatesAutoresizingMaskIntoConstraints = NO;
+    UIScrollView *scroll = [UIScrollView new]; [self.view addSubview:scroll]; [scroll addSubview:stack]; MUPinEdges(scroll, self.view.safeAreaLayoutGuide, UIEdgeInsetsZero);
+    NSLayoutConstraint *cy = [stack.centerYAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerYAnchor]; cy.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
-        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor], [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor], [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:24],
-        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-24],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48],
-        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:24],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24], center,
-        [symbol.widthAnchor constraintEqualToConstant:80], [symbol.heightAnchor constraintEqualToConstant:80],
-        [name.widthAnchor constraintEqualToAnchor:stack.widthAnchor], [email.widthAnchor constraintEqualToAnchor:stack.widthAnchor],
-        [status.widthAnchor constraintEqualToAnchor:stack.widthAnchor]
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:24], [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-24],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48], [stack.topAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:24],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24], cy,
+        [sym.widthAnchor constraintEqualToConstant:80], [sym.heightAnchor constraintEqualToConstant:80],
+        [name.widthAnchor constraintEqualToAnchor:stack.widthAnchor], [email.widthAnchor constraintEqualToAnchor:stack.widthAnchor], [status.widthAnchor constraintEqualToAnchor:stack.widthAnchor]
     ]];
 }
 @end

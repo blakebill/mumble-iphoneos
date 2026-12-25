@@ -1,28 +1,14 @@
-// Copyright 2009-2012 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+// Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUDataURL.h"
 
 @implementation MUDataURL
-
-+ (NSData *) dataFromDataURL:(NSString *)dataURL {
-    if (dataURL.length < 13) return nil;
-    if ([dataURL rangeOfString:@"data:" options:NSCaseInsensitiveSearch | NSAnchoredSearch].location == NSNotFound) {
-        return nil;
-    }
-    NSRange commaRange = [dataURL rangeOfString:@","];
-    if (commaRange.location == NSNotFound || commaRange.location <= 5) {
-        return nil;
-    }
-    NSString *header = [dataURL substringWithRange:NSMakeRange(5, commaRange.location - 5)];
-    NSRange base64Marker = [header rangeOfString:@";base64" options:NSCaseInsensitiveSearch | NSBackwardsSearch];
-    if (base64Marker.location == NSNotFound || NSMaxRange(base64Marker) != header.length) {
-        return nil;
-    }
-    NSString *rawPayload = [dataURL substringFromIndex:commaRange.location + 1];
-    NSString *unpercented = [rawPayload stringByRemovingPercentEncoding] ?: rawPayload;
-    return [[NSData alloc] initWithBase64EncodedString:unpercented options:NSDataBase64DecodingIgnoreUnknownCharacters];
++ (NSData *)dataFromDataURL:(NSString *)dataURL {
+    if (dataURL.length < 13 || [dataURL rangeOfString:@"data:" options:NSCaseInsensitiveSearch | NSAnchoredSearch].location == NSNotFound) return nil;
+    NSUInteger comma = [dataURL rangeOfString:@","].location;
+    if (comma == NSNotFound || comma < 12) return nil;
+    if ([dataURL rangeOfString:@";base64" options:NSCaseInsensitiveSearch | NSBackwardsSearch | NSAnchoredSearch range:NSMakeRange(5, comma - 5)].location == NSNotFound) return nil;
+    NSString *rawPayload = [dataURL substringFromIndex:comma + 1];
+    if ([rawPayload rangeOfString:@"%"].location != NSNotFound) rawPayload = [rawPayload stringByRemovingPercentEncoding] ?: rawPayload;
+    return [[NSData alloc] initWithBase64EncodedString:rawPayload options:NSDataBase64DecodingIgnoreUnknownCharacters];
 }
-
 @end

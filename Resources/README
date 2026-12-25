@@ -11,4 +11,4 @@ Message attachments are user/server content and are not bundled interface artwor
 
 Interface translations include matching terminology from mumble-voip/mumble,
 under the BSD license in Mumble-Translations-LICENSE.txt. The same notice is
-bundled in Legal.html. New iOS-specific strings are translated for this app.
+bundled in Legal.txt. New iOS-specific strings are translated for this app.

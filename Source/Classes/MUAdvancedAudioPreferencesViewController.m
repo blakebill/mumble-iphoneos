@@ -1,363 +1,99 @@
 #import "MUInterface.h"
-// Copyright 2009-2011 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUAdvancedAudioPreferencesViewController.h"
 #import "MUApplicationDelegate.h"
 #import "MUAudioQualityPreferencesViewController.h"
 #import "MUAudioSidetonePreferencesViewController.h"
-
 #import "MLClient.h"
 #import <AVFoundation/AVFoundation.h>
 
-static UISwitch *MUAudioSwitch(void) {
-    UISwitch *control = [[UISwitch alloc] initWithFrame:CGRectMake(0, 0, 51, 31)];
-    return control;
-}
-
-static UISlider *MUAudioSlider(void) {
-    return [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 150, 31)];
-}
-
 static void *MUMicrophoneModeObservation = &MUMicrophoneModeObservation;
 
-@interface MUAdvancedAudioPreferencesViewController () {
-    BOOL _observingMicrophoneModes;
-    NSString *_lastInputFooterText;
-}
-@end
-
-@implementation MUAdvancedAudioPreferencesViewController
-
-- (id) init {
-    self = [super initWithStyle:UITableViewStyleInsetGrouped];
-    return self;
-}
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    MUConfigureTable(self.tableView);
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-
-    self.title = NSLocalizedString(@"Advanced Audio", nil);
-    
-    self.tableView.backgroundView = nil;
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-    }
-
-    self.tableView.scrollEnabled = YES;
-
-    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    [center removeObserver:self name:MLAudioDidRestartNotification object:nil];
-    [center removeObserver:self name:MLAudioHardwareEchoCancellationDidChangeNotification object:nil];
-    [center removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
-    [center removeObserver:self name:AVAudioSessionRouteChangeNotification object:nil];
-    [center addObserver:self selector:@selector(audioSubsystemRestarted:) name:MLAudioDidRestartNotification object:nil];
-    [center addObserver:self selector:@selector(hardwareEchoCancellationChanged:) name:MLAudioHardwareEchoCancellationDidChangeNotification object:nil];
-    [center addObserver:self selector:@selector(microphoneModeEnvironmentChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
-    [center addObserver:self selector:@selector(microphoneModeEnvironmentChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
-    if (!_observingMicrophoneModes) {
-        [AVCaptureDevice.class addObserver:self forKeyPath:@"preferredMicrophoneMode" options:0 context:MUMicrophoneModeObservation];
-        [AVCaptureDevice.class addObserver:self forKeyPath:@"activeMicrophoneMode" options:0 context:MUMicrophoneModeObservation];
-        _observingMicrophoneModes = YES;
-    }
-    
+@implementation MUAdvancedAudioPreferencesViewController { BOOL _observingMicrophoneModes; NSString *_lastInputFooterText; }
+- (id)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated]; MUConfigureDetailTable(self, NSLocalizedString(@"Advanced Audio", nil));
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter; [nc removeObserver:self];
+    [nc addObserver:self selector:@selector(audioSubsystemRestarted:) name:MLAudioDidRestartNotification object:nil];
+    [nc addObserver:self selector:@selector(hardwareEchoCancellationChanged:) name:MLAudioHardwareEchoCancellationDidChangeNotification object:nil];
+    for (NSNotificationName n in @[UIApplicationDidBecomeActiveNotification, AVAudioSessionRouteChangeNotification]) [nc addObserver:self selector:@selector(microphoneModeEnvironmentChanged:) name:n object:nil];
+    if (!_observingMicrophoneModes) { for (NSString *kp in @[@"preferredMicrophoneMode", @"activeMicrophoneMode"]) [AVCaptureDevice.class addObserver:self forKeyPath:kp options:0 context:MUMicrophoneModeObservation]; _observingMicrophoneModes = YES; }
     [self.tableView reloadData];
 }
-
-- (void) viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    [center removeObserver:self name:MLAudioDidRestartNotification object:nil];
-    [center removeObserver:self name:MLAudioHardwareEchoCancellationDidChangeNotification object:nil];
-    [center removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
-    [center removeObserver:self name:AVAudioSessionRouteChangeNotification object:nil];
-    [self stopObservingMicrophoneModes];
-}
-
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [NSNotificationCenter.defaultCenter removeObserver:self]; [self stopObservingMicrophoneModes]; }
 - (void)dealloc { [self stopObservingMicrophoneModes]; }
-
 - (void)stopObservingMicrophoneModes {
     if (!_observingMicrophoneModes) return;
-    [AVCaptureDevice.class removeObserver:self forKeyPath:@"preferredMicrophoneMode" context:MUMicrophoneModeObservation];
-    [AVCaptureDevice.class removeObserver:self forKeyPath:@"activeMicrophoneMode" context:MUMicrophoneModeObservation];
+    for (NSString *kp in @[@"preferredMicrophoneMode", @"activeMicrophoneMode"]) [AVCaptureDevice.class removeObserver:self forKeyPath:kp context:MUMicrophoneModeObservation];
     _observingMicrophoneModes = NO;
 }
-
 - (NSString *)microphoneModeName {
-    AVCaptureMicrophoneMode mode = [[MLAudio sharedAudio] isRunning] ? AVCaptureDevice.activeMicrophoneMode : AVCaptureDevice.preferredMicrophoneMode;
-    switch (mode) {
-        case AVCaptureMicrophoneModeVoiceIsolation: return NSLocalizedString(@"Voice Isolation", nil);
-        case AVCaptureMicrophoneModeWideSpectrum: return NSLocalizedString(@"Wide Spectrum", nil);
-        default: return NSLocalizedString(@"Standard", nil);
-    }
+    AVCaptureMicrophoneMode m = MLAudio.sharedAudio.isRunning ? AVCaptureDevice.activeMicrophoneMode : AVCaptureDevice.preferredMicrophoneMode;
+    return m == AVCaptureMicrophoneModeVoiceIsolation ? NSLocalizedString(@"Voice Isolation", nil) : m == AVCaptureMicrophoneModeWideSpectrum ? NSLocalizedString(@"Wide Spectrum", nil) : NSLocalizedString(@"Standard", nil);
 }
-
 - (void)refreshMicrophoneMode {
     [self refreshAudioInputFooterIfNeeded];
     if (!self.viewIfLoaded.window || ![NSUserDefaults.standardUserDefaults boolForKey:@"AudioPreprocessor"]) return;
-    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]];
-    cell.detailTextLabel.text = [self microphoneModeName];
-    [cell setNeedsLayout];
+    UITableViewCell *c = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1]]; c.detailTextLabel.text = [self microphoneModeName]; [c setNeedsLayout];
 }
-
 - (NSString *)hardwareEchoCancellationStatusText {
-    MLAudio *audio = [MLAudio sharedAudio];
-    if ([audio isRunning]) {
-        return [audio isHardwareEchoCancellationActive]
-            ? NSLocalizedString(@"Hardware Echo Cancellation: Active", nil)
-            : NSLocalizedString(@"Hardware Echo Cancellation: Inactive (headphones recommended)", nil);
-    }
-    return [audio isHardwareEchoCancellationAvailable]
-        ? NSLocalizedString(@"Hardware Echo Cancellation: Available on built-in speaker", nil)
-        : NSLocalizedString(@"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)", nil);
+    MLAudio *a = MLAudio.sharedAudio;
+    if (a.isRunning) return a.isHardwareEchoCancellationActive ? NSLocalizedString(@"Hardware Echo Cancellation: Active", nil) : NSLocalizedString(@"Hardware Echo Cancellation: Inactive (headphones recommended)", nil);
+    return a.isHardwareEchoCancellationAvailable ? NSLocalizedString(@"Hardware Echo Cancellation: Available on built-in speaker", nil) : NSLocalizedString(@"Hardware Echo Cancellation: Unavailable on this device (headphones recommended)", nil);
 }
-
 - (NSString *)audioInputFooterText {
-    NSString *btHint = NSLocalizedString(@"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio.", nil);
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"AudioPreprocessor"]) {
-        return [NSString stringWithFormat:@"%@\n%@",
-                NSLocalizedString(@"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting.", nil),
-                btHint];
-    }
-    return [NSString stringWithFormat:@"%@\n%@\n%@",
-            [self hardwareEchoCancellationStatusText],
-            NSLocalizedString(@"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs.", nil),
-            btHint];
+    NSString *bt = NSLocalizedString(@"Keep Bluetooth Microphone off to use the iPhone microphone with high-definition Bluetooth audio.", nil);
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"AudioPreprocessor"]) return [NSString stringWithFormat:@"%@\n%@", NSLocalizedString(@"Uses iOS voice-call processing for echo cancellation, noise reduction, and microphone level. Turn on Original Sound for fuller audio quality, or choose a microphone mode before connecting.", nil), bt];
+    return [NSString stringWithFormat:@"%@\n%@\n%@", [self hardwareEchoCancellationStatusText], NSLocalizedString(@"Captures full-bandwidth audio from the iPhone microphone array without call filtering, using hardware echo cancellation on supported devices. Turn off in noisy environments or if echo occurs.", nil), bt];
 }
-
 - (void)refreshAudioInputFooterIfNeeded {
     if (!self.viewIfLoaded.window) return;
-    NSString *updated = [self audioInputFooterText];
-    if (![_lastInputFooterText isEqualToString:updated]) {
-        _lastInputFooterText = updated;
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];
-    }
+    NSString *u = [self audioInputFooterText];
+    if (![_lastInputFooterText isEqualToString:u]) { _lastInputFooterText = u; [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone]; }
 }
-
-- (void)hardwareEchoCancellationChanged:(NSNotification *)notification {
-    if (NSThread.isMainThread) [self refreshAudioInputFooterIfNeeded];
-    else {
-        __weak MUAdvancedAudioPreferencesViewController *weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf refreshAudioInputFooterIfNeeded]; });
-    }
+- (void)hardwareEchoCancellationChanged:(NSNotification *)n { dispatch_async(dispatch_get_main_queue(), ^{ [self refreshAudioInputFooterIfNeeded]; }); }
+- (void)microphoneModeEnvironmentChanged:(NSNotification *)n { dispatch_async(dispatch_get_main_queue(), ^{ [self refreshMicrophoneMode]; }); }
+- (void)audioSubsystemRestarted:(NSNotification *)n { [self refreshMicrophoneMode]; }
+- (void)observeValueForKeyPath:(NSString *)kp ofObject:(id)obj change:(NSDictionary *)chg context:(void *)ctx {
+    if (ctx != MUMicrophoneModeObservation) { [super observeValueForKeyPath:kp ofObject:obj change:chg context:ctx]; return; }
+    __weak MUAdvancedAudioPreferencesViewController *ws = self; dispatch_async(dispatch_get_main_queue(), ^{ [ws refreshMicrophoneMode]; });
 }
-
-- (void)microphoneModeEnvironmentChanged:(NSNotification *)notification {
-    if (NSThread.isMainThread) [self refreshMicrophoneMode];
-    else {
-        __weak MUAdvancedAudioPreferencesViewController *weakSelf = self;
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf refreshMicrophoneMode]; });
-    }
-}
-
-- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    if (context != MUMicrophoneModeObservation) {
-        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
-        return;
-    }
-    __weak MUAdvancedAudioPreferencesViewController *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf refreshMicrophoneMode]; });
-}
-
-#pragma mark - Table view data source
-
-- (NSInteger) numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
-}
-
-- (NSInteger) tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) {
-        return 1;
-    } else if (section == 1) {
-        return 3;
-    } else if (section == 2) {
-        return 2;
-    } else if (section == 3) {
-        return 1;
-    }
-    return 0;
-}
-
-- (UITableViewCell *) tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"MUAdvancedAudioPreferencesCell";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:CellIdentifier];
-        MUConfigureStandardCell(cell);
-    }
-    
-    cell.detailTextLabel.text = nil;
-    cell.accessoryView = nil;
-    cell.accessoryType = UITableViewCellAccessoryNone;
-    
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-
-    if ([indexPath section] == 0) {
-        if ([indexPath row] == 0) {
-            cell.textLabel.text = NSLocalizedString(@"Quality", nil);
-            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            if ([[defaults stringForKey:@"AudioQualityKind"] isEqualToString:@"low"])
-                cell.detailTextLabel.text = NSLocalizedString(@"Low", nil);
-            else if ([[defaults stringForKey:@"AudioQualityKind"] isEqualToString:@"high"])
-                cell.detailTextLabel.text = NSLocalizedString(@"High", nil);
-            else
-                cell.detailTextLabel.text = NSLocalizedString(@"Balanced", nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 4; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { static const NSInteger k[] = {1, 3, 2, 1}; return (s >= 0 && s < 4) ? k[s] : 0; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *cell = MUDequeueStandardCell(tv, @"MUAdvancedAudioPreferencesCell", UITableViewCellStyleValue1);
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor; cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    void (^nav)(NSString *, NSString *) = ^(NSString *t, NSString *dt) { cell.textLabel.text = t; cell.detailTextLabel.text = dt; cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; cell.selectionStyle = UITableViewCellSelectionStyleDefault; };
+    if (ip.section == 0) { NSString *q = [d stringForKey:@"AudioQualityKind"]; nav(NSLocalizedString(@"Quality", nil), [q isEqualToString:@"low"] ? NSLocalizedString(@"Low", nil) : [q isEqualToString:@"high"] ? NSLocalizedString(@"High", nil) : NSLocalizedString(@"Balanced", nil)); }
+    else if (ip.section == 1 && ip.row == 0) { cell.textLabel.text = NSLocalizedString(@"Original Sound", nil); cell.accessoryView = MUMakeSwitchAccessory(![d boolForKey:@"AudioPreprocessor"], self, @selector(originalSoundChanged:)); }
+    else if (ip.section == 1 && ip.row == 1) {
+        if ([d boolForKey:@"AudioPreprocessor"]) nav(NSLocalizedString(@"Microphone Mode", nil), [self microphoneModeName]);
+        else {
+            cell.textLabel.text = NSLocalizedString(@"Mic Boost", nil);
+            UISlider *s = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 150, 31)]; s.minimumValue = 0; s.maximumValue = 2;
+            float b = [d floatForKey:@"AudioMicBoost"]; s.value = b; s.minimumTrackTintColor = b > 1.0f ? UIColor.systemRedColor : UIColor.systemGreenColor;
+            [s addTarget:self action:@selector(micBoostChanged:) forControlEvents:UIControlEventValueChanged]; cell.accessoryView = s;
         }
-    } else if ([indexPath section] == 1) {
-        if ([indexPath row] == 0) {
-            cell.textLabel.text = NSLocalizedString(@"Original Sound", nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *originalSoundSwitch = MUAudioSwitch();
-            originalSoundSwitch.on = ![defaults boolForKey:@"AudioPreprocessor"];
-            [originalSoundSwitch addTarget:self action:@selector(originalSoundChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = originalSoundSwitch;
-        } else if ([indexPath row] == 1) {
-            if ([defaults boolForKey:@"AudioPreprocessor"]) {
-                cell.textLabel.text = NSLocalizedString(@"Microphone Mode", nil);
-                cell.detailTextLabel.text = [self microphoneModeName];
-                cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
-                cell.selectionStyle=UITableViewCellSelectionStyleDefault;
-            } else {
-                cell.textLabel.text = NSLocalizedString(@"Mic Boost", nil);
-                cell.selectionStyle = UITableViewCellSelectionStyleNone;
-                UISlider *slider = MUAudioSlider();
-                [slider setMaximumValue:2.0f];
-                [slider setMinimumValue:0.0f];
-                float boost = [defaults floatForKey:@"AudioMicBoost"];
-                if (boost > 1.0f) {
-                    [slider setMinimumTrackTintColor:UIColor.systemRedColor];
-                } else {
-                    [slider setMinimumTrackTintColor:UIColor.systemGreenColor];
-                }
-                [slider setValue:boost];
-                [slider addTarget:self action:@selector(micBoostChanged:) forControlEvents:UIControlEventValueChanged];
-                cell.accessoryView = slider;
-            }
-        } else if ([indexPath row] == 2) {
-            cell.textLabel.text = NSLocalizedString(@"Bluetooth Microphone", nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *btSwitch = MUAudioSwitch();
-            btSwitch.on = [defaults boolForKey:@"AudioBluetoothHFP"];
-            btSwitch.enabled = YES;
-            [btSwitch addTarget:self action:@selector(bluetoothMicrophoneChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = btSwitch;
-        }
-    } else if ([indexPath section] == 2) {
-        if ([indexPath row] == 0) {
-            cell.textLabel.text = NSLocalizedString(@"Sidetone", nil);
-            cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            if ([defaults boolForKey:@"AudioSidetone"]) {
-                cell.detailTextLabel.text = NSLocalizedString(@"On", nil);
-            } else {
-                cell.detailTextLabel.text = NSLocalizedString(@"Off", nil);
-            }
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        } else if ([indexPath row] == 1) {
-            cell.textLabel.text = NSLocalizedString(@"Speakerphone Mode", nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *speakerPhoneSwitch = MUAudioSwitch();
-            speakerPhoneSwitch.on = [defaults boolForKey:@"AudioSpeakerPhoneMode"];
-            speakerPhoneSwitch.enabled = YES;
-            [speakerPhoneSwitch addTarget:self action:@selector(speakerPhoneModeChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = speakerPhoneSwitch;
-        }
-    } else if ([indexPath section] == 3) {
-        if ([indexPath row] == 0) {
-            cell.textLabel.text = NSLocalizedString(@"Low-Delay Encoding", nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *celtSwitch = MUAudioSwitch();
-            celtSwitch.on = [defaults boolForKey:@"AudioOpusLowDelay"];
-            celtSwitch.enabled = YES;
-            [celtSwitch addTarget:self action:@selector(opusCodecForceCELTModeChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = celtSwitch;
-        }
-    }
-    
+    } else if (ip.section == 1) { cell.textLabel.text = NSLocalizedString(@"Bluetooth Microphone", nil); cell.accessoryView = MUMakeSwitchAccessory([d boolForKey:@"AudioBluetoothHFP"], self, @selector(bluetoothMicrophoneChanged:)); }
+    else if (ip.section == 2 && ip.row == 0) nav(NSLocalizedString(@"Sidetone", nil), [d boolForKey:@"AudioSidetone"] ? NSLocalizedString(@"On", nil) : NSLocalizedString(@"Off", nil));
+    else if (ip.section == 2) { cell.textLabel.text = NSLocalizedString(@"Speakerphone Mode", nil); cell.accessoryView = MUMakeSwitchAccessory([d boolForKey:@"AudioSpeakerPhoneMode"], self, @selector(speakerPhoneModeChanged:)); }
+    else if (ip.section == 3) { cell.textLabel.text = NSLocalizedString(@"Low-Delay Encoding", nil); cell.accessoryView = MUMakeSwitchAccessory([d boolForKey:@"AudioOpusLowDelay"], self, @selector(opusCodecForceCELTModeChanged:)); }
     return cell;
 }
-
-- (NSString *) tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) {
-        return NSLocalizedString(@"Transmission Quality", nil);
-    } else if (section == 1) {
-        return NSLocalizedString(@"Audio Input", nil);
-    } else if (section == 2) {
-        return NSLocalizedString(@"Audio Output", nil);
-    } else if (section == 3) {
-        return NSLocalizedString(@"Opus Codec", nil);
-    }
-    return nil;
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
+    NSArray *h = @[NSLocalizedString(@"Transmission Quality", nil), NSLocalizedString(@"Audio Input", nil), NSLocalizedString(@"Audio Output", nil), NSLocalizedString(@"Opus Codec", nil)];
+    return (s >= 0 && s < (NSInteger)h.count) ? h[s] : nil;
 }
-
-- (NSString *) tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) {
-        NSString *footer = [self audioInputFooterText];
-        _lastInputFooterText = footer;
-        return footer;
-    }
-    if (section == 3) {
-        return NSLocalizedString(@"Leave off for speech. Low-delay encoding trades voice optimization for a shorter codec delay.", nil);
-    }
-    return nil;
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s { return s == 1 ? (_lastInputFooterText = [self audioInputFooterText]) : s == 3 ? NSLocalizedString(@"Leave off for speech. Low-delay encoding trades voice optimization for a shorter codec delay.", nil) : nil; }
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section == 0 && ip.row == 0) [self.navigationController pushViewController:[MUAudioQualityPreferencesViewController new] animated:YES];
+    else if (ip.section == 1 && ip.row == 1 && [NSUserDefaults.standardUserDefaults boolForKey:@"AudioPreprocessor"]) { [tv deselectRowAtIndexPath:ip animated:YES]; [AVCaptureDevice showSystemUserInterface:AVCaptureSystemUserInterfaceMicrophoneModes]; }
+    else if (ip.section == 2 && ip.row == 0) [self.navigationController pushViewController:[MUAudioSidetonePreferencesViewController new] animated:YES];
 }
-
-#pragma mark - Table view delegate
-
-- (void) tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([indexPath section] == 0 && [indexPath row] == 0) {
-        MUAudioQualityPreferencesViewController *audioQual = [[MUAudioQualityPreferencesViewController alloc] init];
-        [self.navigationController pushViewController:audioQual animated:YES];
-    } else if (indexPath.section==1 && indexPath.row==1 && [[NSUserDefaults standardUserDefaults] boolForKey:@"AudioPreprocessor"]) {
-        [tableView deselectRowAtIndexPath:indexPath animated:YES];
-        [AVCaptureDevice showSystemUserInterface:AVCaptureSystemUserInterfaceMicrophoneModes];
-    } else if ([indexPath section] == 2 && [indexPath row] == 0) {
-        MUAudioSidetonePreferencesViewController *sidetonePrefs = [[MUAudioSidetonePreferencesViewController alloc] init];
-        [self.navigationController pushViewController:sidetonePrefs animated:YES];
-    }
-}
-
-#pragma mark - Actions
-
-- (void) originalSoundChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:!sender.on forKey:@"AudioPreprocessor"];
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];
-}
-
-- (void) bluetoothMicrophoneChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:@"AudioBluetoothHFP"];
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-}
-
-- (void) micBoostChanged:(UISlider *)sender {
-    [[NSUserDefaults standardUserDefaults] setFloat:sender.value forKey:@"AudioMicBoost"];
-    if (sender.value > 1.0f) {
-        [sender setMinimumTrackTintColor:UIColor.systemRedColor];
-    } else {
-        [sender setMinimumTrackTintColor:UIColor.systemGreenColor];
-    }
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-}
-
-- (void) speakerPhoneModeChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:@"AudioSpeakerPhoneMode"];
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-}
-
-- (void) opusCodecForceCELTModeChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:@"AudioOpusLowDelay"];
-    [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences];
-}
-
-- (void) audioSubsystemRestarted:(NSNotification *)notification {
-    [self refreshMicrophoneMode];
-}
-
+- (void)saveBool:(BOOL)v forKey:(NSString *)k { [NSUserDefaults.standardUserDefaults setBool:v forKey:k]; [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences]; }
+- (void)originalSoundChanged:(UISwitch *)s { [self saveBool:!s.on forKey:@"AudioPreprocessor"]; [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone]; }
+- (void)bluetoothMicrophoneChanged:(UISwitch *)s { [self saveBool:s.on forKey:@"AudioBluetoothHFP"]; }
+- (void)speakerPhoneModeChanged:(UISwitch *)s { [self saveBool:s.on forKey:@"AudioSpeakerPhoneMode"]; }
+- (void)opusCodecForceCELTModeChanged:(UISwitch *)s { [self saveBool:s.on forKey:@"AudioOpusLowDelay"]; }
+- (void)micBoostChanged:(UISlider *)s { [NSUserDefaults.standardUserDefaults setFloat:s.value forKey:@"AudioMicBoost"]; s.minimumTrackTintColor = s.value > 1.0f ? UIColor.systemRedColor : UIColor.systemGreenColor; [(MUApplicationDelegate *)UIApplication.sharedApplication.delegate reloadPreferences]; }
 @end

@@ -1,305 +1,90 @@
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+#import "MUInterface.h"
 #import "MUCertificatePreferencesViewController.h"
 #import "MUCertificateCell.h"
 #import "MUCertificateCreationView.h"
 #import "MUCertificateViewController.h"
 #import "MUCertificateController.h"
 #import "MUCertificateDiskImportViewController.h"
-
 #import "MLClient.h"
 
-@interface MUCertificatePreferencesViewController () {
-    NSMutableArray   *_certificateItems;
-    NSUInteger       _selectedIndex;
-    BOOL             _showAll;
-}
-- (void) fetchCertificates;
-- (BOOL) deleteCertificateForRow:(NSUInteger)row;
-@end
+static NSDateFormatter *MUCertMedDateFmt(void) { static NSDateFormatter *f; static dispatch_once_t o; dispatch_once(&o, ^{ f = [NSDateFormatter new]; f.dateStyle = NSDateFormatterMediumStyle; }); return f; }
 
-@implementation MUCertificatePreferencesViewController
-
-#pragma mark -
-#pragma mark Initialization
-
-- (id) init {
+@implementation MUCertificatePreferencesViewController { NSMutableArray *_certificateItems; NSUInteger _selectedIndex; BOOL _showAll; }
+- (id)init {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _showAll = [[[NSUserDefaults standardUserDefaults] objectForKey:@"CertificatesShowIntermediates"] boolValue];
+        _showAll = [NSUserDefaults.standardUserDefaults boolForKey:@"CertificatesShowIntermediates"];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(certificatesChanged:) name:MUCertificatesDidChangeNotification object:nil];
     }
     return self;
 }
-
-- (void)dealloc {
-    [NSNotificationCenter.defaultCenter removeObserver:self];
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)certificatesChanged:(NSNotification *)n { if (self.isViewLoaded) { [self fetchCertificates]; [self.tableView reloadData]; } }
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated]; MUConfigureTable(self.tableView); self.navigationItem.title = NSLocalizedString(@"Certificates", nil);
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine; self.tableView.estimatedRowHeight = 100;
+    [self fetchCertificates]; [self.tableView reloadData];
+    __weak MUCertificatePreferencesViewController *ws = self;
+    UIDeferredMenuElement *items = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^done)(NSArray<UIMenuElement *> *)) { done([ws certificateMenuActions] ?: @[]); }];
+    UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:[UIMenu menuWithChildren:@[items]]];
+    add.accessibilityLabel = NSLocalizedString(@"Certificates", nil); self.navigationItem.rightBarButtonItem = add;
 }
-
-- (void)certificatesChanged:(NSNotification *)notification {
-    if (!self.isViewLoaded) return;
-    [self fetchCertificates];
-    [self.tableView reloadData];
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _certificateItems.count; }
+- (CGFloat)tableView:(UITableView *)tv heightForRowAtIndexPath:(NSIndexPath *)ip { return UITableViewAutomaticDimension; }
+- (UITableViewCellEditingStyle)tableView:(UITableView *)tv editingStyleForRowAtIndexPath:(NSIndexPath *)ip { return UITableViewCellEditingStyleDelete; }
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    MUCertificateCell *cell = (MUCertificateCell *)[tv dequeueReusableCellWithIdentifier:@"CertificateCell"] ?: [MUCertificateCell certificateCell];
+    NSDictionary *d = _certificateItems[ip.row]; MLCertificate *cert = d[@"cert"]; BOOL valid = [cert isValidOnDate:NSDate.date], isId = [d[@"isIdentity"] boolValue];
+    NSString *exp = valid ? [NSString stringWithFormat:NSLocalizedString(@"Expires on %@", @"Certificate expiry explanation"), [MUCertMedDateFmt() stringFromDate:cert.notAfter]] : NSLocalizedString(@"Expired", @"Date is past the certificate's notAfter date");
+    BOOL cur = [d[@"persistentRef"] isEqualToData:[NSUserDefaults.standardUserDefaults objectForKey:@"DefaultCertificate"]]; if (cur) _selectedIndex = ip.row;
+    [cell configureWithSubject:cert.subjectName email:cert.emailAddress issuer:cert.issuerName expiry:exp isIntermediate:!isId isExpired:!valid isCurrent:cur];
+    cell.selectionStyle = isId ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone; cell.accessoryType = UITableViewCellAccessoryDetailButton; return cell;
 }
-
-#pragma mark -
-#pragma mark View lifecycle
-
-- (void) viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-
-    self.navigationItem.title = NSLocalizedString(@"Certificates", nil);
-    
-    {
-        self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
-        
-
-    }
-    
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 100;
-    self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
-    [self fetchCertificates];
-    [self.tableView reloadData];
-    
-    __weak MUCertificatePreferencesViewController *weakSelf = self;
-    UIDeferredMenuElement *items = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
-        completion([weakSelf certificateMenuActions] ?: @[]);
-    }];
-    UIBarButtonItem *addButton = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:[UIMenu menuWithChildren:@[items]]];
-    addButton.accessibilityLabel = NSLocalizedString(@"Certificates", nil);
-    [self.navigationItem setRightBarButtonItem:addButton];
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    NSDictionary *d = _certificateItems[ip.row]; if (![d[@"isIdentity"] boolValue]) return;
+    [NSUserDefaults.standardUserDefaults setObject:d[@"persistentRef"] forKey:@"DefaultCertificate"];
+    if (_selectedIndex < _certificateItems.count) [(MUCertificateCell *)[tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:_selectedIndex inSection:0]] setIsCurrentCertificate:NO];
+    [(MUCertificateCell *)[tv cellForRowAtIndexPath:ip] setIsCurrentCertificate:YES]; _selectedIndex = ip.row; [tv deselectRowAtIndexPath:ip animated:YES];
 }
-
-#pragma mark -
-#pragma mark Table view data source
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return [_certificateItems count];
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *CellIdentifier = @"CertificateCell";
-    MUCertificateCell *cell = (MUCertificateCell *)[tableView dequeueReusableCellWithIdentifier:CellIdentifier];
-    if (cell == nil)
-        cell = [MUCertificateCell certificateCell];
-    
-    // Configure the cell...
-    NSDictionary *dict = [_certificateItems objectAtIndex:[indexPath row]];
-    MLCertificate *cert = [dict objectForKey:@"cert"];
-    [cell setSubjectName:[cert subjectName]];
-    [cell setEmail:[cert emailAddress]];
-    [cell setIssuerText:[cert issuerName]];
-    
-    [cell setIsExpired:![cert isValidOnDate:[NSDate date]]];
-    if ([cert isValidOnDate:[NSDate date]]) {
-        NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-        dateFormatter.dateStyle = NSDateFormatterMediumStyle;
-        NSString *formattedDate = [dateFormatter stringFromDate:[cert notAfter]];
-        NSString *fmt = NSLocalizedString(@"Expires on %@", @"Certificate expiry explanation");
-        [cell setExpiryText:[NSString stringWithFormat:fmt, formattedDate]];
-    } else {
-        [cell setExpiryText:NSLocalizedString(@"Expired", @"Date is past the certificate's notAfter date")];
-        [cell setIsExpired:YES];
-    }
-
-    NSData *persistentRef = [dict objectForKey:@"persistentRef"];
-    NSData *curPersistentRef = [[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultCertificate"];
-
-    if ([[dict objectForKey:@"isIdentity"] boolValue]) {
-        [cell setIsIntermediate:NO];
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else {
-        [cell setIsIntermediate:YES];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    }
-    
-    if ([persistentRef isEqualToData:curPersistentRef]) {
-        _selectedIndex = [indexPath row];
-        [cell setIsCurrentCertificate:YES];
-    } else {
-        [cell setIsCurrentCertificate:NO];
-    }
-
-    {
-        [cell setAccessoryType:UITableViewCellAccessoryDetailButton];
-    }
-
-    return (UITableViewCell *) cell;
-}
-
-
-#pragma mark -
-#pragma mark Table view delegate
-- (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return UITableViewCellEditingStyleDelete;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *dict = [_certificateItems objectAtIndex:[indexPath row]];
-    
-    // Don't allow selection of intermediates.
-    if (![[dict objectForKey:@"isIdentity"] boolValue]) {
-        return;
-    }
-        
-    NSData *persistentRef = [dict objectForKey:@"persistentRef"];
-    [[NSUserDefaults standardUserDefaults] setObject:persistentRef forKey:@"DefaultCertificate"];
-
-    MUCertificateCell *prevCell = _selectedIndex < _certificateItems.count ? (MUCertificateCell *)[self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:_selectedIndex inSection:0]] : nil;
-    MUCertificateCell *curCell = (MUCertificateCell *) [[self tableView] cellForRowAtIndexPath:indexPath];
-    [prevCell setIsCurrentCertificate:NO];
-    [curCell setIsCurrentCertificate:YES];
-    _selectedIndex = [indexPath row];
-
-    [[self tableView] deselectRowAtIndexPath:indexPath animated:YES];
-}
-
-- (void) tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (editingStyle == UITableViewCellEditingStyleDelete) {
-        if ([self deleteCertificateForRow:[indexPath row]]) {
-            [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationRight];
-            NSData *curPersistentRef = [[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultCertificate"];
-            _selectedIndex = NSNotFound;
-            for (NSUInteger i = 0; i < _certificateItems.count; i++) {
-                BOOL isCurrent = curPersistentRef && [_certificateItems[i][@"persistentRef"] isEqualToData:curPersistentRef];
-                if (isCurrent) _selectedIndex = i;
-                MUCertificateCell *cell = (MUCertificateCell *)[tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
-                if ([cell isKindOfClass:MUCertificateCell.class]) [cell setIsCurrentCertificate:isCurrent];
-            }
-        }
+- (void)tableView:(UITableView *)tv commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip {
+    if (style != UITableViewCellEditingStyleDelete || ip.row >= (NSInteger)_certificateItems.count || [MUCertificateController deleteCertificateWithPersistentRef:_certificateItems[ip.row][@"persistentRef"]] != noErr) return;
+    [_certificateItems removeObjectAtIndex:ip.row]; [tv deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationRight];
+    NSData *curRef = [NSUserDefaults.standardUserDefaults objectForKey:@"DefaultCertificate"]; _selectedIndex = NSNotFound;
+    for (NSUInteger i = 0; i < _certificateItems.count; i++) {
+        BOOL cur = curRef && [_certificateItems[i][@"persistentRef"] isEqualToData:curRef]; if (cur) _selectedIndex = i;
+        MUCertificateCell *c = (MUCertificateCell *)[tv cellForRowAtIndexPath:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
+        if ([c isKindOfClass:MUCertificateCell.class]) [c setIsCurrentCertificate:cur];
     }
 }
-
-- (CGFloat) tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return UITableViewAutomaticDimension;
-}
-
-- (void) tableView:(UITableView *)tableView accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *dict = [_certificateItems objectAtIndex:[indexPath row]];
-    NSData *persistentRef = [dict objectForKey:@"persistentRef"];
-    MUCertificateViewController *certView = [[MUCertificateViewController alloc] initWithPersistentRef:persistentRef];
-    [[self navigationController] pushViewController:certView animated:YES];
-}
-
-#pragma mark -
-#pragma mark Target/actions
-
+- (void)tableView:(UITableView *)tv accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)ip { [self.navigationController pushViewController:[[MUCertificateViewController alloc] initWithPersistentRef:_certificateItems[ip.row][@"persistentRef"]] animated:YES]; }
 - (NSArray<UIMenuElement *> *)certificateMenuActions {
-    __weak MUCertificatePreferencesViewController *weakSelf = self;
-    UIAction *generate = [UIAction actionWithTitle:NSLocalizedString(@"Generate New Certificate", nil) image:[UIImage systemImageNamed:@"person.crop.circle.badge.plus"] identifier:nil handler:^(UIAction *action) {
-        MUCertificateCreationView *form = [MUCertificateCreationView new];
-        UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:form];
-        modal.modalPresentationStyle = UIModalPresentationFormSheet;
-        [weakSelf presentViewController:modal animated:YES completion:nil];
-    }];
-    UIAction *filter = [UIAction actionWithTitle:self->_showAll ? NSLocalizedString(@"Show Identities Only", nil) : NSLocalizedString(@"Show All Certificates", nil) image:[UIImage systemImageNamed:@"line.3.horizontal.decrease"] identifier:nil handler:^(UIAction *action) {
-        MUCertificatePreferencesViewController *controller = weakSelf;
-        if (!controller) return;
-        controller->_showAll = !controller->_showAll;
-        [NSUserDefaults.standardUserDefaults setBool:controller->_showAll forKey:@"CertificatesShowIntermediates"];
-        [controller fetchCertificates]; [controller.tableView reloadData];
-    }];
-    UIAction *import = [UIAction actionWithTitle:NSLocalizedString(@"Import From iTunes", nil) image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *action) {
-        MUCertificateDiskImportViewController *files = [MUCertificateDiskImportViewController new];
-        UINavigationController *modal = [[UINavigationController alloc] initWithRootViewController:files];
-        modal.modalPresentationStyle = UIModalPresentationFormSheet;
-        [weakSelf presentViewController:modal animated:YES completion:nil];
-    }];
-    return @[generate, import, filter];
+    __weak MUCertificatePreferencesViewController *ws = self;
+    return @[
+        MUMakeAction(NSLocalizedString(@"Generate New Certificate", nil), @"person.crop.circle.badge.plus", 0, UIMenuElementStateOff, ^{ MUPresentFormSheet(ws, [MUCertificateCreationView new]); }),
+        MUMakeAction(NSLocalizedString(@"Import From iTunes", nil), @"square.and.arrow.down", 0, UIMenuElementStateOff, ^{ MUPresentFormSheet(ws, [MUCertificateDiskImportViewController new]); }),
+        MUMakeAction(_showAll ? NSLocalizedString(@"Show Identities Only", nil) : NSLocalizedString(@"Show All Certificates", nil), @"line.3.horizontal.decrease", 0, UIMenuElementStateOff, ^{
+            MUCertificatePreferencesViewController *c = ws; if (!c) return;
+            c->_showAll = !c->_showAll; [NSUserDefaults.standardUserDefaults setBool:c->_showAll forKey:@"CertificatesShowIntermediates"]; [c fetchCertificates]; [c.tableView reloadData];
+        })
+    ];
 }
-
-#pragma mark -
-#pragma mark Utils
-
-- (void) fetchCertificates {
-    NSArray *persistentRefs = [MUCertificateController persistentRefsForIdentities];
-
-    _certificateItems = nil;
-    _selectedIndex = NSNotFound;
-
-    if (persistentRefs) {
-        _certificateItems = [[NSMutableArray alloc] initWithCapacity:[persistentRefs count]];
-        for (NSData *persistentRef in persistentRefs) {
-            MLCertificate *cert = [MUCertificateController certificateWithPersistentRef:persistentRef];
-            if (cert) {
-                [_certificateItems addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-                                              cert,                          @"cert",
-                                              persistentRef,                 @"persistentRef",
-                                              [NSNumber numberWithBool:YES], @"isIdentity",
-                                              nil]];
-            }
-        }
+- (void)fetchCertificates {
+    NSArray *refs = [MUCertificateController persistentRefsForIdentities];
+    _certificateItems = [NSMutableArray arrayWithCapacity:refs.count]; _selectedIndex = NSNotFound;
+    NSMutableSet<NSData *> *hashes = _showAll ? [NSMutableSet setWithCapacity:refs.count] : nil;
+    for (NSData *ref in refs) {
+        MLCertificate *c = [MUCertificateController certificateWithPersistentRef:ref]; if (!c) continue;
+        [_certificateItems addObject:@{@"cert": c, @"persistentRef": ref, @"isIdentity": @YES}];
+        if (hashes && c.digest) [hashes addObject:c.digest];
     }
-
-    if (_showAll) {
-        // Extract hashes of identity certs
-        NSMutableArray *identityCertHashes = [[NSMutableArray alloc] init];
-        for (NSDictionary *item in _certificateItems) {
-            MLCertificate *cert = [item objectForKey:@"cert"];
-            [identityCertHashes addObject:[cert digest]];
-        }
-
-        // Extract all intermediates
-        NSDictionary *query = [NSDictionary dictionaryWithObjectsAndKeys:
-                                    (id)kSecClassCertificate, kSecClass,
-                                    kCFBooleanTrue,       kSecReturnPersistentRef,
-                                    kSecMatchLimitAll,    kSecMatchLimit, nil];
-        NSArray *persistentRefs = nil;
-        CFTypeRef rawPersistentRefs = NULL;
-        SecItemCopyMatching((CFDictionaryRef)query, &rawPersistentRefs);
-        persistentRefs = (NSArray *)CFBridgingRelease(rawPersistentRefs);
-    
-        for (NSData *ref in persistentRefs) {
-            NSDictionary *query = [NSDictionary dictionaryWithObjectsAndKeys:
-                                   ref,      kSecValuePersistentRef,
-                                   kCFBooleanTrue,     kSecReturnRef,
-                                   kSecMatchLimitOne,  kSecMatchLimit,
-                                   nil];
-            SecCertificateRef secCert;
-            if (SecItemCopyMatching((CFDictionaryRef)query, (CFTypeRef *)&secCert) == noErr && secCert != NULL) {
-                CFDataRef rawCertData = SecCertificateCopyData(secCert);
-                NSData *certData = (NSData *) CFBridgingRelease(rawCertData);
-                CFRelease(secCert);
-                
-                MLCertificate *consideredCert = [MLCertificate certificateWithCertificate:certData privateKey:nil];
-                NSData *consideredDigest = [consideredCert digest];
-    
-                BOOL alreadyPresent = NO;
-                for (NSData *digest in identityCertHashes) {
-                    if ([consideredDigest isEqualToData:digest]) {
-                        alreadyPresent = YES;
-                        break;
-                    }
-                }
-
-                if (!alreadyPresent) {
-                    [_certificateItems addObject:[NSDictionary dictionaryWithObjectsAndKeys:
-                                                  consideredCert,                @"cert",
-                                                  ref,                           @"persistentRef",
-                                                  [NSNumber numberWithBool:NO],  @"isIdentity",
-                                                  nil]];
-                }
-            }
-        }
+    if (!_showAll) return;
+    CFTypeRef raw = NULL; SecItemCopyMatching((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassCertificate, (__bridge id)kSecReturnPersistentRef: @YES, (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitAll}, &raw);
+    for (NSData *ref in (NSArray *)CFBridgingRelease(raw)) {
+        SecCertificateRef sc = NULL;
+        if (SecItemCopyMatching((__bridge CFDictionaryRef)@{(__bridge id)kSecValuePersistentRef: ref, (__bridge id)kSecReturnRef: @YES, (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne}, (CFTypeRef *)&sc) != noErr || !sc) continue;
+        NSData *der = CFBridgingRelease(SecCertificateCopyData(sc)); CFRelease(sc);
+        MLCertificate *c = [MLCertificate certificateWithCertificate:der privateKey:nil];
+        if (c && (!c.digest || ![hashes containsObject:c.digest])) [_certificateItems addObject:@{@"cert": c, @"persistentRef": ref, @"isIdentity": @NO}];
     }
 }
-
-- (BOOL) deleteCertificateForRow:(NSUInteger)row {
-    if (row >= _certificateItems.count) return NO;
-    NSDictionary *dict = [_certificateItems objectAtIndex:row];
-    OSStatus err = [MUCertificateController deleteCertificateWithPersistentRef:[dict objectForKey:@"persistentRef"]];
-    if (err == noErr) {
-        [_certificateItems removeObjectAtIndex:row];
-        return YES;
-    }
-    return NO;
-}
-
 @end
-

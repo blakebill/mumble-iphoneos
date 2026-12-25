@@ -1,50 +1,24 @@
-// Copyright 2009-2012 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
+// Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUTextMessage.h"
 
-@interface MUTextMessage ()
-- (id)initWithHeading:(NSString *)heading message:(NSString *)msg date:(NSDate *)date links:(NSArray *)links images:(NSArray *)images sentBySelf:(BOOL)sentBySelf;
-@end
-
 @implementation MUTextMessage
-@synthesize embeddedImageSizes = _embeddedImageSizes;
-@synthesize senderName = _senderName;
-@synthesize senderSession = _senderSession;
-@synthesize clusterKey = _clusterKey;
-@synthesize isDirectMessage = _isDirectMessage;
-@synthesize isCustomDestination = _isCustomDestination;
-@synthesize effectIdentifier = _effectIdentifier;
-@synthesize replyAuthor = _replyAuthor;
-@synthesize replyPreview = _replyPreview;
-
-- (id)initWithHeading:(NSString *)heading message:(NSString *)msg date:(NSDate *)date links:(NSArray *)links images:(NSArray *)images sentBySelf:(BOOL)sentBySelf {
-    if ((self = [super init])) {
-        _heading = [heading copy];
-        _msg = [msg copy];
-        _date = date;
-        _self = sentBySelf;
-        _links = [links copy];
-        _images = [images copy];
-        NSMutableArray *sizes = [NSMutableArray array];
-        for (UIImage *image in images) [sizes addObject:[NSValue valueWithCGSize:image.size]];
-        _embeddedImageSizes = sizes;
-    }
-    return self;
-}
-
-- (NSString *)heading { return _heading; }
-- (NSString *)message { return _msg; }
-- (NSDate *)date { return _date; }
-- (NSInteger)numberOfAttachments { return [_links count] + [_embeddedImageSizes count]; }
-- (BOOL)hasAttachments { return [self numberOfAttachments] > 0; }
-- (NSArray *)embeddedLinks { return _links; }
-- (NSArray *)embeddedImages { return _images; }
-- (BOOL)isSentBySelf { return _self; }
-
 + (MUTextMessage *)textMessageWithHeading:(NSString *)heading andMessage:(NSString *)msg andEmbeddedLinks:(NSArray *)links andEmbeddedImages:(NSArray *)images andTimestampDate:(NSDate *)timestampDate isSentBySelf:(BOOL)sentBySelf {
-    return [[MUTextMessage alloc] initWithHeading:heading message:msg date:timestampDate links:links images:images sentBySelf:sentBySelf];
+    MUTextMessage *m = [MUTextMessage new];
+    m->_heading = [heading copy];
+    m->_message = [msg copy];
+    m->_date = timestampDate;
+    m->_sentBySelf = sentBySelf;
+    m->_embeddedLinks = [links copy];
+    m->_embeddedImages = [images copy];
+    if (images.count) {
+        NSMutableArray<NSValue *> *sizes = [NSMutableArray arrayWithCapacity:images.count];
+        for (UIImage *img in images) [sizes addObject:[NSValue valueWithCGSize:img.size]];
+        m->_embeddedImageSizes = sizes;
+    } else {
+        m->_embeddedImageSizes = @[];
+    }
+    return m;
 }
-
+- (NSInteger)numberOfAttachments { return _embeddedLinks.count + _embeddedImageSizes.count; }
+- (BOOL)hasAttachments { return self.numberOfAttachments > 0; }
 @end

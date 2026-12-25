@@ -1,126 +1,64 @@
-// Copyright 2009-2010 The 'Mumble for iOS' Developers. All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
 #import "MUCertificateController.h"
 #import "MLClient.h"
 
 NSNotificationName const MUCertificatesDidChangeNotification = @"MUCertificatesDidChangeNotification";
+static id MUSecMatch(NSDictionary *q) { CFTypeRef r = NULL; OSStatus e = SecItemCopyMatching((__bridge CFDictionaryRef)q, &r); id o = CFBridgingRelease(r); return e == noErr ? o : nil; }
 
 @implementation MUCertificateController
-
-// Retrieve a certificate by its persistent reference.
-//
-// If the value stored in the keychain is of type SecIdentityRef, the
-// returned MLCertificate will include both the certificate and the
-// private key of the returned identity.
-//
-// If the value stored in the keychain is of type SecCertificateRef,
-// the returned MLCertificate will not include a private key.
-+ (MLCertificate *) certificateWithPersistentRef:(NSData *)persistentRef {
++ (MLCertificate *)certificateWithPersistentRef:(NSData *)persistentRef {
     if (!persistentRef.length) return nil;
-    NSDictionary *query = [NSDictionary dictionaryWithObjectsAndKeys:
-                           persistentRef,      (__bridge id)kSecValuePersistentRef,
-                           (__bridge id)kCFBooleanTrue,     (__bridge id)kSecReturnRef,
-                           (__bridge id)kSecMatchLimitOne,  (__bridge id)kSecMatchLimit,
-                           nil];
-    CFTypeRef thing = NULL;
-    MLCertificate *cert = nil;
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &thing) == noErr && thing != NULL) {
-        CFTypeID receivedType = CFGetTypeID(thing);
-        if (receivedType == SecIdentityGetTypeID()) {
-            SecIdentityRef identity = (SecIdentityRef) thing;
-            SecCertificateRef secCert = NULL;
-            if (SecIdentityCopyCertificate(identity, &secCert) == noErr) {
-                NSData *secData = CFBridgingRelease(SecCertificateCopyData(secCert));
-                SecKeyRef secKey = NULL;
-                if (SecIdentityCopyPrivateKey(identity, &secKey) == noErr) {
-                    CFTypeRef keyResult = NULL;
-                    query = [NSDictionary dictionaryWithObjectsAndKeys:
-                             (__bridge id)secKey, (__bridge id)kSecValueRef,
-                             (__bridge id)kCFBooleanTrue,     (__bridge id)kSecReturnData,
-                             (__bridge id)kSecMatchLimitOne,  (__bridge id)kSecMatchLimit,
-                             nil];
-                    OSStatus keyStatus = SecItemCopyMatching((__bridge CFDictionaryRef)query, &keyResult);
-                    NSData *pkeyData = CFBridgingRelease(keyResult);
-                    if (keyStatus == noErr) {
-                        cert = [MLCertificate certificateWithCertificate:secData privateKey:pkeyData];
-                    }
-                    CFRelease(secKey);
-                }
-
-                CFRelease(secCert);
-            }
-        } else if (receivedType == SecCertificateGetTypeID()) {
-            SecCertificateRef secCert = (SecCertificateRef) thing;
-            NSData *secData = CFBridgingRelease(SecCertificateCopyData(secCert));
-            cert = [MLCertificate certificateWithCertificate:secData privateKey:nil];
-
-        } else {
-            CFRelease(thing);
-            return nil;
+    id thing = MUSecMatch(@{(__bridge id)kSecValuePersistentRef: persistentRef, (__bridge id)kSecReturnRef: @YES, (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne});
+    if (!thing) return nil;
+    CFTypeID tid = CFGetTypeID((__bridge CFTypeRef)thing);
+    if (tid == SecCertificateGetTypeID()) return [MLCertificate certificateWithCertificate:CFBridgingRelease(SecCertificateCopyData((__bridge SecCertificateRef)thing)) privateKey:nil];
+    if (tid != SecIdentityGetTypeID()) return nil;
+    MLCertificate *cert = nil; SecCertificateRef sc = NULL; SecKeyRef sk = NULL;
+    if (SecIdentityCopyCertificate((__bridge SecIdentityRef)thing, &sc) == noErr) {
+        if (SecIdentityCopyPrivateKey((__bridge SecIdentityRef)thing, &sk) == noErr) {
+            NSData *pk = MUSecMatch(@{(__bridge id)kSecValueRef: (__bridge id)sk, (__bridge id)kSecReturnData: @YES, (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne});
+            if (pk) cert = [MLCertificate certificateWithCertificate:CFBridgingRelease(SecCertificateCopyData(sc)) privateKey:pk];
+            CFRelease(sk);
         }
+        CFRelease(sc);
     }
-    if (thing) CFRelease(thing);
     return cert;
 }
 
-// Delete the certificate referenced by the persistent reference persistentRef.
-+ (OSStatus) deleteCertificateWithPersistentRef:(NSData *)persistentRef {
++ (OSStatus)deleteCertificateWithPersistentRef:(NSData *)persistentRef {
     if (!persistentRef.length) return errSecParam;
-    NSDictionary *op = [NSDictionary dictionaryWithObjectsAndKeys:
-                        persistentRef, (__bridge id)kSecValuePersistentRef,
-                        nil];
-    OSStatus status = SecItemDelete((__bridge CFDictionaryRef)op);
-    if (status == errSecSuccess) {
-        NSData *defaultRef = [[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultCertificate"];
-        if ([defaultRef isEqualToData:persistentRef]) {
-            NSArray *remaining = [self persistentRefsForIdentities];
-            if (remaining.count > 0) {
-                [[NSUserDefaults standardUserDefaults] setObject:remaining.firstObject forKey:@"DefaultCertificate"];
-            } else {
-                [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"DefaultCertificate"];
-            }
-        }
+    OSStatus st = SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecValuePersistentRef: persistentRef});
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if (st == errSecSuccess && [[d objectForKey:@"DefaultCertificate"] isEqualToData:persistentRef]) {
+        NSArray *rem = [self persistentRefsForIdentities];
+        if (rem.count) [d setObject:rem.firstObject forKey:@"DefaultCertificate"]; else [d removeObjectForKey:@"DefaultCertificate"];
     }
-    return status;
+    return st;
 }
-
-// Returns the certificate set as the default or 'active' certificate.
-+ (MLCertificate *) defaultCertificate {
-    NSData *persistentRef = [[NSUserDefaults standardUserDefaults] objectForKey:@"DefaultCertificate"];
-    return [MUCertificateController certificateWithPersistentRef:persistentRef];
-}
-
-// Set the default certificate by its persistent ref.
-+ (void) setDefaultCertificateByPersistentRef:(NSData *)persistentRef {
-    [[NSUserDefaults standardUserDefaults] setObject:persistentRef forKey:@"DefaultCertificate"];
-}
-
++ (MLCertificate *)defaultCertificate { return [self certificateWithPersistentRef:[NSUserDefaults.standardUserDefaults objectForKey:@"DefaultCertificate"]]; }
++ (void)setDefaultCertificateByPersistentRef:(NSData *)ref { [NSUserDefaults.standardUserDefaults setObject:ref forKey:@"DefaultCertificate"]; }
 + (void)notifyCertificatesChanged {
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self notifyCertificatesChanged]; });
-        return;
-    }
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ [self notifyCertificatesChanged]; }); return; }
     [NSNotificationCenter.defaultCenter postNotificationName:MUCertificatesDidChangeNotification object:nil];
 }
-
-// Returns an array of the persistent refs of all SecIdentityRefs
-// stored in the application's keychain.
-+ (NSArray *) persistentRefsForIdentities {
-    NSDictionary *query = @{
-        (__bridge id)kSecClass: (__bridge id)kSecClassIdentity,
-        (__bridge id)kSecReturnPersistentRef: (__bridge id)kCFBooleanTrue,
-        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitAll
-    };
-    CFTypeRef result = NULL;
-    OSStatus err = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    NSArray *array = CFBridgingRelease(result);
-    if (err != noErr) {
-        return nil;
-    }
-
-    return array;
++ (NSArray *)persistentRefsForIdentities {
+    return MUSecMatch(@{(__bridge id)kSecClass: (__bridge id)kSecClassIdentity, (__bridge id)kSecReturnPersistentRef: @YES, (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitAll});
 }
 
++ (BOOL)importIdentityFromPKCS12Data:(NSData *)pkcs12Data password:(NSString *)password persistentRef:(NSData **)outRef status:(OSStatus *)outStatus {
+    if (outRef) *outRef = nil;
+    if (!pkcs12Data.length) { if (outStatus) *outStatus = errSecParam; return NO; }
+    CFArrayRef raw = NULL;
+    OSStatus err = SecPKCS12Import((__bridge CFDataRef)pkcs12Data, (__bridge CFDictionaryRef)@{(__bridge id)kSecImportExportPassphrase: password ?: @""}, &raw);
+    NSArray *items = CFBridgingRelease(raw);
+    id ident = (err == errSecSuccess && items.count) ? items.firstObject[(__bridge id)kSecImportItemIdentity] : nil;
+    if (!ident) { if (outStatus) *outStatus = (err != errSecSuccess) ? err : errSecDecode; return NO; }
+    CFTypeRef pRes = NULL;
+    err = SecItemAdd((__bridge CFDictionaryRef)@{(__bridge id)kSecValueRef: ident, (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, (__bridge id)kSecReturnPersistentRef: @YES}, &pRes);
+    NSData *data = CFBridgingRelease(pRes);
+    if (outStatus) *outStatus = err;
+    if (err != noErr || !data) return NO;
+    if (![self defaultCertificate]) [self setDefaultCertificateByPersistentRef:data];
+    if (outRef) *outRef = data;
+    return YES;
+}
 @end

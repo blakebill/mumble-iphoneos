@@ -1,58 +1,36 @@
 // Use of this source code is governed by the BSD-style license in LICENSE.
 #import "MUImageViewController.h"
-
-@interface MUImageViewController () <QLPreviewControllerDataSource> {
-    NSURL *_previewDirectory;
-    NSArray<NSURL *> *_previewItems;
+@import ImageIO;
+static NSString *MUNativeImageExt(NSData *d) {
+    if (d.length < 12) return nil; const uint8_t *b = d.bytes;
+    return (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') ? @"png" : (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) ? @"jpg" : !memcmp(b, "GIF8", 4) ? @"gif" : (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WEBP", 4)) ? @"webp" : nil;
 }
-@end
-@implementation MUImageViewController
-- (id)initWithImages:(NSArray<UIImage *> *)images {
-    return [self initWithImageLoader:^(void (^completion)(NSArray<UIImage *> *)){completion(images);}];
-}
-- (id)initWithImageLoader:(MUImageLoader)loader {
-    if ((self = [super init])) {
-        _previewDirectory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
-        _previewItems = @[];
-        self.dataSource = self;
-        self.contentUnavailableConfiguration = [UIContentUnavailableConfiguration loadingConfiguration];
-        NSURL *directory = _previewDirectory;
-        __weak MUImageViewController *weakSelf = self;
-        loader(^(NSArray<UIImage *> *images) {
-          dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSError *error = nil;
-            NSMutableArray *items = [NSMutableArray array];
-            if ([NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
-                for (UIImage *image in images) {
-                    @autoreleasepool {
-                        UIImage *normalized = image;
-                        if (image.imageOrientation != UIImageOrientationUp) {
-                            UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-                            format.scale = image.scale;
-                            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:image.size format:format];
-                            normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { [image drawInRect:(CGRect){CGPointZero, image.size}]; }];
-                        }
-                        NSString *name = [NSString stringWithFormat:@"%@ %lu.png", NSLocalizedString(@"Image", nil), (unsigned long)items.count + 1];
-                        NSURL *url = [directory URLByAppendingPathComponent:name];
-                        if ([UIImagePNGRepresentation(normalized) writeToURL:url options:NSDataWritingAtomic error:&error]) [items addObject:url];
-                    }
-                }
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                MUImageViewController *controller = weakSelf;
-                if (!controller) { [NSFileManager.defaultManager removeItemAtURL:directory error:nil]; return; }
-                controller->_previewItems = [items copy];
-                controller.contentUnavailableConfiguration = nil;
-                [controller reloadData];
-                if (items.count) controller.currentPreviewItemIndex = 0;
-            });
-          });
-        });
-        self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    }
-    return self;
-}
-- (NSInteger)numberOfPreviewItemsInPreviewController:(QLPreviewController *)controller { return _previewItems.count; }
-- (id<QLPreviewItem>)previewController:(QLPreviewController *)controller previewItemAtIndex:(NSInteger)index { return _previewItems[index]; }
+static NSURL *MUWritePreviewItem(id item, NSURL *dir, NSUInteger idx) {
+    if ([item isKindOfClass:NSData.class]) {
+        NSData *d = item; CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)d, (__bridge CFDictionaryRef)@{(__bridge id)kCGImageSourceShouldCache:@NO});
+        BOOL ok = src && CGImageSourceGetCount(src) > 0; NSUInteger ori = ok ? [((NSDictionary *)CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL)))[(__bridge id)kCGImagePropertyOrientation] unsignedIntegerValue] : 0;
+        if (src) CFRelease(src); if (!ok) return nil;
+        NSString *ext = MUNativeImageExt(d);
+        if (ext && ori <= 1) { NSURL *u = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@ %lu.%@", NSLocalizedString(@"Image", nil), (unsigned long)idx, ext]]; return [d writeToURL:u options:NSDataWritingAtomic error:nil] ? u : nil; }
+        item = [UIImage imageWithData:d]; }
+    if (![item isKindOfClass:UIImage.class]) return nil;
+    UIImage *img = item, *norm = img;
+    if (img.imageOrientation != UIImageOrientationUp) { UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat]; f.scale = img.scale; norm = [[[UIGraphicsImageRenderer alloc] initWithSize:img.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) { [img drawInRect:(CGRect){CGPointZero, img.size}]; }]; }
+    NSURL *u = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@ %lu.png", NSLocalizedString(@"Image", nil), (unsigned long)idx]];
+    return [UIImagePNGRepresentation(norm) writeToURL:u options:NSDataWritingAtomic error:nil] ? u : nil; }
+@interface MUImageViewController () <QLPreviewControllerDataSource> @end
+@implementation MUImageViewController { NSURL *_previewDirectory; NSArray<NSURL *> *_previewItems; }
+- (id)initWithRawLoader:(void (^)(void (^deliver)(NSArray *items)))loader {
+    if (!(self = [super init])) return nil;
+    _previewDirectory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    _previewItems = @[]; self.dataSource = self; self.contentUnavailableConfiguration = [UIContentUnavailableConfiguration loadingConfiguration]; self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    NSURL *dir = _previewDirectory; __weak MUImageViewController *weakSelf = self;
+    loader(^(NSArray *rawItems) { dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ NSMutableArray *urls = [NSMutableArray array]; if ([NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil]) for (id it in rawItems) @autoreleasepool { NSURL *u = MUWritePreviewItem(it, dir, urls.count + 1); if (u) [urls addObject:u]; } dispatch_async(dispatch_get_main_queue(), ^{ MUImageViewController *c = weakSelf; if (!c) { [NSFileManager.defaultManager removeItemAtURL:dir error:nil]; return; } c->_previewItems = [urls copy]; c.contentUnavailableConfiguration = nil; [c reloadData]; if (urls.count) c.currentPreviewItemIndex = 0; }); }); });
+    return self; }
+- (id)initWithImages:(NSArray<UIImage *> *)images { return [self initWithRawLoader:^(void (^d)(NSArray *)) { d(images); }]; }
+- (id)initWithImageLoader:(MUImageLoader)loader { return [self initWithRawLoader:^(void (^d)(NSArray *)) { loader(d); }]; }
+- (id)initWithImageDataLoader:(MUImageDataLoader)loader { return [self initWithRawLoader:^(void (^d)(NSArray *)) { loader(d); }]; }
+- (NSInteger)numberOfPreviewItemsInPreviewController:(QLPreviewController *)c { return _previewItems.count; }
+- (id<QLPreviewItem>)previewController:(QLPreviewController *)c previewItemAtIndex:(NSInteger)i { return _previewItems[i]; }
 - (void)dealloc { if (_previewDirectory) [NSFileManager.defaultManager removeItemAtURL:_previewDirectory error:nil]; }
 @end
