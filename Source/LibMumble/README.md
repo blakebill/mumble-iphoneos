@@ -32,8 +32,8 @@ runtime or audio dependency. Existing views use `MLConnection`, `MLServerModel`,
   end markers cannot replace speech at the same sequence. Large timing shifts
   rebuffer instead of accumulating delay. Pending playout is cancelled on mute,
   deafen, engine teardown and connection replacement.
-- `MLServerPinger.mm`: background IPv4/IPv6 UDP server queries with the
-  interoperable legacy public ping format.
+- `MLServerPinger.mm`: `Network.framework` (`nw_connection_t`) background IPv4/IPv6
+  UDP server queries with the interoperable legacy public ping format.
 
 Opus is the only voice codec. Legacy CELT/Speex codec preferences are mapped to
 Opus. Encoding defaults to the VoIP preset; the optional Low-Delay Encoding
@@ -43,8 +43,8 @@ processing API used by FaceTime and Phone, as explained in
 [WWDC23](https://developer.apple.com/videos/play/wwdc2023/10235/); this does not
 reproduce FaceTime's codec or network protocol. Settings expose the system
 Standard, Voice Isolation and Wide Spectrum microphone mode panel; availability
-depends on the device and audio route. The optional SNR detector only analyses
-a PCM copy and never applies a second denoiser or AGC to the transmitted audio.
+depends on the device and audio route. The optional Accelerate (`vDSP`) spectral SNR detector only analyses a read-only
+PCM copy and never applies a second denoiser or AGC to the transmitted audio.
 Manual microphone boost applies only with native processing disabled.
 Application audio preferences and the keychain/database are retained.
 

@@ -100,12 +100,16 @@ public final class MUCallActivityController: NSObject {
         MUCallIntentBridge.toggleDeafen = handler
     }
 
+    private static func reloadControls() {
+        ControlCenter.shared.reloadAllControls()
+    }
+
     public func cleanupStaleActivities() {
         let stale = Activity<MUCallActivityAttributes>.activities
         guard !stale.isEmpty else { return }
-        Task {
+        Task { @MainActor in
             for item in stale { await item.end(nil, dismissalPolicy: .immediate) }
-            ControlCenter.shared.reloadAllControls()
+            Self.reloadControls()
         }
     }
 
@@ -125,7 +129,7 @@ public final class MUCallActivityController: NSObject {
         )
         lastState = state
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            ControlCenter.shared.reloadAllControls()
+            Self.reloadControls()
             return
         }
         let previous = activity
@@ -133,7 +137,7 @@ public final class MUCallActivityController: NSObject {
         let attrs = MUCallActivityAttributes(serverName: serverName, userName: userName)
         do {
             if let previous {
-                Task { await previous.end(nil, dismissalPolicy: .immediate) }
+                Task { @MainActor in await previous.end(nil, dismissalPolicy: .immediate) }
             }
             activity = try Activity.request(
                 attributes: attrs,
@@ -143,7 +147,7 @@ public final class MUCallActivityController: NSObject {
         } catch {
             NSLog("Failed to start Live Activity: %@", error.localizedDescription)
         }
-        ControlCenter.shared.reloadAllControls()
+        Self.reloadControls()
     }
 
     public func update(
@@ -173,20 +177,22 @@ public final class MUCallActivityController: NSObject {
                 await current.update(content)
             }
         }
-        if reloadControls { ControlCenter.shared.reloadAllControls() }
+        if reloadControls { Self.reloadControls() }
     }
 
     public func end() {
+        let hadState = (lastState != nil) || (activity != nil)
         lastState = nil
         let current = activity
         activity = nil
         let leftover = Activity<MUCallActivityAttributes>.activities
-        Task {
+        guard current != nil || !leftover.isEmpty || hadState else { return }
+        Task { @MainActor in
             if let current { await current.end(nil, dismissalPolicy: .immediate) }
             for item in leftover where item.id != current?.id {
                 await item.end(nil, dismissalPolicy: .immediate)
             }
-            ControlCenter.shared.reloadAllControls()
+            Self.reloadControls()
         }
     }
 }

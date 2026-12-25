@@ -7,7 +7,7 @@
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         MUAudioBarView *meter = [[MUAudioBarView alloc] initWithFrame:CGRectZero];
         [self.contentView addSubview:meter]; MUPinEdges(meter, self.contentView, UIEdgeInsetsZero);
-        [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:72].active = YES;
+        NSLayoutConstraint *h = [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:72]; h.priority = UILayoutPriorityRequired - 1; h.active = YES;
     }
     return self;
 }

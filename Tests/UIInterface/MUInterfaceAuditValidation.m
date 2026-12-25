@@ -39,7 +39,7 @@ void MUConnectionLifecycleChecks(UIWindow *window,NSMutableArray<NSString *> *re
 #import "MUFavouriteServer.h"
 #import "MUWelcomeScreenPhone.h"
 #import "MULanServerListController.h"
-// Keep the UI audit independent of FMDB's private build header map.
+// Forward-declare only the MUDatabase entry points exercised by the UI audit.
 @interface MUDatabase : NSObject
 + (void)storeFavourite:(MUFavouriteServer *)server;
 + (void)deleteFavourite:(MUFavouriteServer *)server;

@@ -32,12 +32,13 @@ static NSArray *MUHomeLANRows(NSArray<MULanServer *> *services) {
         _manageButton = [UIButton buttonWithConfiguration:cfg primaryAction:nil]; _manageButton.accessibilityLabel = NSLocalizedString(@"Manage Favourites", nil);
         _manageButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
         [_manageButton setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [_manageButton.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        NSLayoutConstraint *btnH = [_manageButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]; btnH.priority = UILayoutPriorityRequired - 1; btnH.active = YES;
         _space = [UIView new]; [_space setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
         _contentStack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _space, _manageButton]];
         _contentStack.alignment = UIStackViewAlignmentCenter; _contentStack.spacing = 8; [self.contentView addSubview:_contentStack];
         self.contentView.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 0, 6, 0);
-        MUPinEdges(_contentStack, self.contentView.layoutMarginsGuide, UIEdgeInsetsZero); [_contentStack.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        NSArray<NSLayoutConstraint *> *edges = MUPinEdges(_contentStack, self.contentView.layoutMarginsGuide, UIEdgeInsetsZero); edges[3].priority = UILayoutPriorityRequired - 1;
+        NSLayoutConstraint *stkH = [_contentStack.heightAnchor constraintGreaterThanOrEqualToConstant:44]; stkH.priority = UILayoutPriorityRequired - 1; stkH.active = YES;
         [self registerForTraitChanges:@[UITraitPreferredContentSizeCategory.class] withHandler:^(__kindof MUHomeSectionHeader *h, UITraitCollection *p) { [h updateLayoutForTextSize]; }];
     }
     return self;
@@ -85,7 +86,7 @@ typedef NS_ENUM(NSInteger, MUHomeList) { MUHomeListFavourites, MUHomeListLAN, MU
     _lanTable = lan;
     for (UITableView *t in @[favs, lan]) {
         t.dataSource = self; t.delegate = self; t.rowHeight = UITableViewAutomaticDimension; t.estimatedRowHeight = 72;
-        t.sectionHeaderHeight = UITableViewAutomaticDimension; t.estimatedSectionHeaderHeight = 56; t.sectionFooterHeight = 8; t.estimatedSectionFooterHeight = 8;
+        t.sectionHeaderHeight = UITableViewAutomaticDimension; t.estimatedSectionHeaderHeight = 62; t.sectionFooterHeight = 8; t.estimatedSectionFooterHeight = 8;
         [t registerClass:MUHomeSectionHeader.class forHeaderFooterViewReuseIdentifier:@"homeHeader"]; t.backgroundColor = UIColor.clearColor;
         t.sectionHeaderTopPadding = 0; t.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever; t.insetsLayoutMarginsFromSafeArea = NO; t.translatesAutoresizingMaskIntoConstraints = NO;
         [lists addSubview:t]; [NSLayoutConstraint activateConstraints:@[[t.topAnchor constraintEqualToAnchor:lists.topAnchor], [t.bottomAnchor constraintEqualToAnchor:lists.bottomAnchor]]];

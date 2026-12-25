@@ -3,7 +3,7 @@
 #import <UIKit/UIKit.h>
 #include <mumble/Opus.hpp>
 #include <opus/opus.h>
-#include <speex/speex_preprocess.h>
+#include <Accelerate/Accelerate.h>
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -31,6 +31,51 @@ struct MLFadeLUT {
     MLFadeLUT() { for (AVAudioFrameCount i = 0; i < MLPlaybackFadeFrames; ++i) { float c = cosf((float)M_PI * ((float)i + 0.5f) / (float)MLPlaybackFadeFrames); in[i] = 0.5f * (1.f - c); out[i] = 0.5f * (1.f + c); } }
 };
 static const MLFadeLUT kFadeLUT;
+struct MLSpectralLUT {
+    FFTSetup fft;
+    alignas(16) float win[480];
+    MLSpectralLUT() : fft(vDSP_create_fftsetup(9, kFFTRadix2)) { vDSP_hann_window(win, 480, vDSP_HANN_DENORM); }
+    ~MLSpectralLUT() { if (fft) vDSP_destroy_fftsetup(fft); }
+};
+static const MLSpectralLUT kSpectralLUT;
+struct MLSpectralVAD {
+    float noise[8]{}, prob = 0.f;
+    bool active = false, seeded = false;
+    void reset(bool en = false) { active = en; seeded = false; prob = 0.f; for (float &n : noise) n = 1e-7f; }
+    float process(const float *pcm) {
+        if (!active || !kSpectralLUT.fft) return 0.f;
+        alignas(16) float buf[512], re[256], im[256], mag2[256];
+        vDSP_vmul(pcm, 1, kSpectralLUT.win, 1, buf, 1, 480);
+        std::memset(buf + 480, 0, 32 * sizeof(float));
+        DSPSplitComplex sc{re, im};
+        vDSP_ctoz(reinterpret_cast<const DSPComplex *>(buf), 2, &sc, 1, 256);
+        vDSP_fft_zrip(kSpectralLUT.fft, &sc, 1, 9, FFT_FORWARD);
+        re[0] = im[0] = 0.f;
+        vDSP_zvmags(&sc, 1, mag2, 1, 256);
+        const float norm = 1.f / 92160.f;
+        vDSP_vsmul(mag2, 1, &norm, mag2, 1, 256);
+        float voiceE = 0.f, highE = 0.f, sumEx = 0.f, maxEx = 0.f;
+        vDSP_sve(mag2 + 49, 1, &highE, 151);
+        for (int b = 0; b < 8; ++b) {
+            float e = 0.f; vDSP_sve(mag2 + 1 + b * 6, 1, &e, 6);
+            if (!std::isfinite(e) || e < 0.f) e = 0.f;
+            voiceE += e;
+            if (!seeded) noise[b] = std::clamp(e, 1e-8f, 1e-5f);
+            float ex = std::max(0.f, e / (noise[b] + 1e-9f) - 1.f);
+            sumEx += ex; maxEx = std::max(maxEx, ex);
+            if (seeded) {
+                float a = e < noise[b] ? 0.20f : (prob < 0.35f ? 0.015f : 0.001f);
+                noise[b] = std::max(1e-8f, (1.f - a) * noise[b] + a * e);
+            }
+        }
+        seeded = true;
+        float snrDb = 10.f * log10f(1.f + 0.35f * (sumEx * 0.125f) + 0.65f * maxEx);
+        float focus = std::clamp((voiceE / (voiceE + highE + 1e-9f)) * 1.6f, 0.25f, 1.f);
+        float u = std::max(0.f, (snrDb * focus - 2.0f) * (1.f / 5.5f)), raw = (u * u) / (1.f + u * u);
+        prob = raw > prob ? (0.35f * prob + 0.65f * raw) : (0.75f * prob + 0.25f * raw);
+        return prob;
+    }
+};
 struct MLHighPassFilter {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
     MLHighPassFilter(double hz = 80.0, double rate = 48000.0) {
@@ -98,14 +143,6 @@ static inline float MLPeakAbs(const float *s, size_t count) {
     m0 = vmaxq_f32(m0, m1); for (; i + 4 <= count; i += 4) m0 = vmaxq_f32(m0, vabsq_f32(vld1q_f32(s + i))); peak = vmaxvq_f32(m0);
 #endif
     for (; i < count; ++i) peak = std::max(peak, std::fabs(s[i])); return peak;
-}
-static inline void MLFloatToInt16(const float *src, int16_t *dst, size_t count) {
-    size_t i = 0;
-#if defined(__ARM_NEON) && defined(__aarch64__)
-    float32x4_t sc = vdupq_n_f32(32767.f);
-    for (; i + 8 <= count; i += 8) vst1q_s16(dst + i, vcombine_s16(vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vld1q_f32(src + i), sc))), vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vld1q_f32(src + i + 4), sc)))));
-#endif
-    for (; i < count; ++i) dst[i] = (int16_t)lrintf(src[i] * 32767.f);
 }
 static inline void MLDeinterleaveStereo(float *L, float *R, const float *src, AVAudioFrameCount frames) {
     AVAudioFrameCount i = 0;
@@ -178,7 +215,7 @@ static inline BOOL MLRequiresGraphRebuild(const MLAudioSettings &a, const MLAudi
     std::mutex _playbackRoutingMutex, _settingsMutex; std::unordered_map<NSUInteger, MLUserPlaybackState> _userPlaybackStates;
     uint64_t _playbackConnectionRevision, _userPlaybackRevision; std::atomic_size_t _queuedPlaybackPackets;
     OpusEncoder *_opusEncoder; uint32_t _appliedBitrate; int _appliedApplication, _appliedSignal, _appliedPacketLossPerc;
-    std::atomic_int _networkPacketLossPerc; SpeexPreprocessState *_preprocessor; MLHighPassFilter _captureHPF; uint32_t _speexWarmFrames, _silentSpeexTick;
+    std::atomic_int _networkPacketLossPerc; MLSpectralVAD _spectralVAD; MLHighPassFilter _captureHPF; uint32_t _vadWarmFrames, _silentVadTick;
     std::vector<float> _pending; size_t _pendingReadOffset;
     std::array<MLVADPreRollFrame, 2> _vadPreRoll; size_t _vadPreRollHead, _vadPreRollCount;
     mumble::Buf _encodedBuffer; MLAudioSettings _settings, _appliedEngineSettings; std::atomic_uint64_t _configurationRevision;
@@ -214,8 +251,8 @@ static inline BOOL MLRequiresGraphRebuild(const MLAudioSettings &a, const MLAudi
         [nc addObserver:self selector:@selector(appBackgroundStateChanged:) name:UIApplicationWillEnterForegroundNotification object:nil];
     } return self;
 }
-- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; if (_opusEncoder) { opus_encoder_destroy(_opusEncoder); _opusEncoder = nullptr; } if (_preprocessor) { speex_preprocess_state_destroy(_preprocessor); _preprocessor = nullptr; } }
-- (void)resetCaptureDSP { _captureHPF.reset(); _pending.clear(); _pendingReadOffset = 0; _vadPreRollHead = _vadPreRollCount = 0; _transmitting = NO; _vadHold.reset(); _speexWarmFrames = _silentSpeexTick = 0; }
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; if (_opusEncoder) { opus_encoder_destroy(_opusEncoder); _opusEncoder = nullptr; } }
+- (void)resetCaptureDSP { _captureHPF.reset(); _pending.clear(); _pendingReadOffset = 0; _vadPreRollHead = _vadPreRollCount = 0; _transmitting = NO; _vadHold.reset(); _vadWarmFrames = _silentVadTick = 0; if (_spectralVAD.active) _spectralVAD.reset(true); }
 - (void)detachEngineNode:(AVAudioNode *)node { if (!node || !_engine) return; if ([_engine respondsToSelector:@selector(disconnectNodeInput:)]) [_engine disconnectNodeInput:node]; if ([_engine respondsToSelector:@selector(detachNode:)]) [_engine detachNode:node]; }
 - (void)stopAndDetachPlayers { for (MLPlayback *pb in _players.allValues) { [pb cancelTimers]; if (pb.player) { [pb.player stop]; [_engine detachNode:pb.player]; } } [_players removeAllObjects]; }
 - (void)notifyLocalTalkState:(MLTalkState)st onConnection:(MLConnection *)c { dispatch_async(dispatch_get_main_queue(), ^{ if (MLUser *me = c.model.connectedUser) [c.model setTalkState:st forSession:me.session]; }); }
@@ -523,12 +560,11 @@ static inline BOOL MLRequiresGraphRebuild(const MLAudioSettings &a, const MLAudi
         opus_encoder_ctl(_opusEncoder, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); opus_encoder_ctl(_opusEncoder, OPUS_SET_INBAND_FEC(s.opusForceCELTMode ? 0 : 1));
         _appliedApplication = app; _appliedBitrate = 0; _appliedSignal = 0; _appliedPacketLossPerc = -1; [self syncEncoderControlsWithSettings:s];
     }
-    if (_preprocessor) { speex_preprocess_state_destroy(_preprocessor); _preprocessor = nullptr; }
     [self configureActivityDetectorWithSettings:s]; [self resetCaptureDSP]; _processingLogBaseline = _processedCount;
 }
 - (void)configureActivityDetectorWithSettings:(MLAudioSettings)s {
-    if (!(s.enablePreprocessor && s.vadKind == MLVADKindSignalToNoise)) { if (_preprocessor) { speex_preprocess_state_destroy(_preprocessor); _preprocessor = nullptr; } _speech = 0; return; }
-    if (!_preprocessor && (_preprocessor = speex_preprocess_state_init(480, 48000))) { int off = 0; speex_preprocess_ctl(_preprocessor, SPEEX_PREPROCESS_SET_DENOISE, &off); speex_preprocess_ctl(_preprocessor, SPEEX_PREPROCESS_SET_AGC, &off); _speexWarmFrames = _silentSpeexTick = 0; }
+    if (!(s.enablePreprocessor && s.vadKind == MLVADKindSignalToNoise)) { _spectralVAD.reset(false); _speech = 0; return; }
+    if (!_spectralVAD.active) { _spectralVAD.reset(true); _vadWarmFrames = _silentVadTick = 0; }
 }
 - (void)schedulePlaybackCleanup {
     if (!_players.count) { if (_cleanupTimer) { dispatch_source_cancel(_cleanupTimer); _cleanupTimer = nil; } return; }
@@ -571,7 +607,7 @@ static inline BOOL MLRequiresGraphRebuild(const MLAudioSettings &a, const MLAudi
         for (MLPlayback *pb in self->_players.allValues) { [pb cancelTimers]; [pb.player stop]; } [self->_players removeAllObjects];
         if (self->_opusEncoder) { opus_encoder_destroy(self->_opusEncoder); self->_opusEncoder = nullptr; }
         self->_appliedBitrate = 0; self->_appliedApplication = 0; self->_appliedSignal = 0; self->_appliedPacketLossPerc = -1;
-        if (self->_preprocessor) { speex_preprocess_state_destroy(self->_preprocessor); self->_preprocessor = nullptr; }
+        self->_spectralVAD.reset(false);
         [self resetCaptureDSP]; [self->_sidetoneFreeBuffers removeAllObjects]; self->_sidetoneInFlight = 0;
         if ([self->_engine respondsToSelector:@selector(inputNode)] && [self->_engine.inputNode respondsToSelector:@selector(setMutedSpeechActivityEventListener:)]) [self->_engine.inputNode setMutedSpeechActivityEventListener:nil];
         [self detachEngineNode:self->_environmentNode]; self->_environmentNode = nil; [self detachEngineNode:self->_playbackMixer]; self->_playbackMixer = nil;
@@ -714,15 +750,17 @@ static inline BOOL MLRequiresGraphRebuild(const MLAudioSettings &a, const MLAudi
     size_t samples = (size_t)s.audioPerPacket * 480;
     while (_pending.size() - _pendingReadOffset >= samples) {
         const float *pkt = _pending.data() + _pendingReadOffset; float peak = MLPeakAbs(pkt, samples), prob = 0.f; BOOL subFloor = peak < 0.00177828f;
-        if (s.enablePreprocessor && s.vadKind == MLVADKindSignalToNoise && _preprocessor) {
-            std::array<int16_t, 480> ana;
-            if (!subFloor || _speexWarmFrames < 4) {
-                if (_speexWarmFrames < 4) ++_speexWarmFrames;
-                for (size_t off = 0; off < samples; off += 480) { MLFloatToInt16(pkt + off, ana.data(), 480); speex_preprocess_run(_preprocessor, ana.data()); int pct = 0; speex_preprocess_ctl(_preprocessor, SPEEX_PREPROCESS_GET_PROB, &pct); prob = std::max(prob, pct / 100.f); }
-            } else if ((++_silentSpeexTick & 31) == 0) { MLFloatToInt16(pkt, ana.data(), 480); speex_preprocess_run(_preprocessor, ana.data()); }
+        if (s.enablePreprocessor && s.vadKind == MLVADKindSignalToNoise && _spectralVAD.active) {
+            if (!subFloor || _vadWarmFrames < 4) {
+                if (_vadWarmFrames < 4) ++_vadWarmFrames;
+                for (size_t off = 0; off < samples; off += 480) prob = std::max(prob, _spectralVAD.process(pkt + off));
+            } else {
+                _spectralVAD.prob *= 0.5f;
+                if ((++_silentVadTick & 31) == 0) (void)_spectralVAD.process(pkt);
+            }
         }
         float db = peak <= 1e-6f ? -96.f : std::max(-96.f, 20.f * log10f(peak)); if (subFloor) prob = 0.f; _peak = db; _speech = prob;
-        float lvl = (s.vadKind == MLVADKindSignalToNoise && s.enablePreprocessor && _preprocessor) ? prob : (db + 96.f) / 96.f;
+        float lvl = (s.vadKind == MLVADKindSignalToNoise && s.enablePreprocessor && _spectralVAD.active) ? prob : (db + 96.f) / 96.f;
         BOOL tx = NO; MLConnection *conn = _connection;
         if (_localMuted) { _vadHold.reset(); tx = NO; } else if (s.transmitType == MLTransmitTypeContinuous) { _vadHold.reset(); tx = YES; }
         else if (s.transmitType == MLTransmitTypeToggle) { _vadHold.reset(); tx = (BOOL)_forced.load(); }

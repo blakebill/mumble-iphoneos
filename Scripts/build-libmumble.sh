@@ -1,31 +1,9 @@
 #!/bin/bash
-# Build libmumble.xcframework for device/Simulator, or pass --prepare-fmdb to apply the FMDB patch only.
+# Build libmumble.xcframework for device and Simulator.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-fmdb_root="$root/Dependencies/fmdb"
-patch_path="$root/Patches/fmdb-ios-modernization.patch"
-
-prepare_fmdb() {
-    if [[ ! -e "$fmdb_root/.git" ]]; then
-        echo "Initialize FMDB with git submodule update --init --recursive first." >&2
-        exit 1
-    fi
-    if git -C "$fmdb_root" apply --reverse --check "$patch_path" >/dev/null 2>&1; then
-        echo "FMDB integration patch is already applied."
-        return 0
-    fi
-    git -C "$fmdb_root" apply --check "$patch_path"
-    git -C "$fmdb_root" apply "$patch_path"
-    echo "Applied FMDB integration patch."
-}
-
-if [[ "${1:-}" == "--prepare-fmdb" ]]; then
-    prepare_fmdb
-    exit 0
-fi
 
 : "${VCPKG_ROOT:?Set VCPKG_ROOT to a bootstrapped vcpkg checkout}"
-prepare_fmdb
 build_root="${LIBMUMBLE_BUILD_ROOT:-$root/build/libmumble}"
 source_root="$root/Dependencies/libmumble"
 mkdir -p "$build_root" "$root/Dependencies/Generated"
@@ -67,7 +45,7 @@ fi
 xcodebuild -create-xcframework "${args[@]}" -output "$output"
 mkdir -p "$root/Dependencies/Generated/licenses"
 cp "$source_root/LICENSE" "$root/Dependencies/Generated/licenses/libmumble.txt"
-for dependency in openssl opus protobuf abseil utf8-range speexdsp; do
+for dependency in openssl opus protobuf abseil utf8-range; do
     cp "$build_root/installed-arm64-ios/arm64-ios/share/$dependency/copyright" "$root/Dependencies/Generated/licenses/$dependency.txt"
 done
 cp "$build_root/fetch/ipxx-src/LICENSE" "$root/Dependencies/Generated/licenses/ipxx.txt"

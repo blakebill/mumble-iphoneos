@@ -5,8 +5,6 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - name: Verify Apple Silicon and Xcode
         run: |
           test "$(uname -m)" = arm64

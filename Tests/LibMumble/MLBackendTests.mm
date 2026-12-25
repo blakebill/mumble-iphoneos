@@ -39,6 +39,8 @@ static bool completed=false;
 - (NSDictionary *)copyAudioOutputMixerDebugInfo { return @{}; }
 - (void)setMainConnectionForAudio:(MLConnection *)connection {}
 - (void)setUserLocalMuted:(BOOL)muted session:(NSUInteger)session connection:(MLConnection *)connection {}
+- (void)setUserVolume:(float)volume session:(NSUInteger)session connection:(MLConnection *)connection {}
+- (void)setUserPositionX:(float)x y:(float)y z:(float)z active:(BOOL)active session:(NSUInteger)session connection:(MLConnection *)connection {}
 - (void)setLocalMuted:(BOOL)muted deafened:(BOOL)deafened {}
 - (void)syncSystemInputMute:(BOOL)muted {}
 - (void)setBandwidthLimit:(uint32_t)bandwidth {}
@@ -512,16 +514,80 @@ static void permissionDeniedTests() { @autoreleasepool {
     assert(delegate.permissionDenials==1 && delegate.superUserErrors==1 && delegate.channelNameErrors==1 &&
            delegate.textTooLongErrors==1 && delegate.temporaryChannelErrors==1 && delegate.missingCertErrors==1 &&
            delegate.channelFullErrors==1 && delegate.reasonDenials==3);
+    MumbleTCP::UserState peerState; peerState.set_session(9); peerState.set_name("VolumePeer"); peerState.set_channel_id(0);
+    [model receiveType:(uint16_t)tcp::Message::Type::UserState data:MLData(tcp::Pack(peerState).data())];
+    MLUser *volumePeer=[model userWithSession:9]; assert(volumePeer && fabsf(volumePeer.localVolume-1.0f)<1e-4f);
+    volumePeer.localVolume=1.5f; assert(fabsf(volumePeer.localVolume-1.5f)<1e-4f);
+    volumePeer.localVolume=5.0f; assert(fabsf(volumePeer.localVolume-2.0f)<1e-4f);
+    volumePeer.localMuted=YES; assert(volumePeer.isLocalMuted);
     MLConnection *connection=[MLConnection new];
     assert(!connection.forceTCP);
     connection.forceTCP=YES; assert(connection.forceTCP);
     connection.forceTCP=NO; assert(!connection.forceTCP);
     printf("PASS: PermissionDenied routing, empty reason/name handling and atomic forceTCP toggle\n");
 } }
+@interface MLConnectErrorDelegate : NSObject <MLConnectionDelegate>
+@property(nonatomic, strong) NSError *lastError;
+@end
+@implementation MLConnectErrorDelegate
+- (void)connection:(MLConnection *)connection unableToConnectWithError:(NSError *)error { (void)connection; self.lastError = error; }
+@end
+static void handshakeErrorClassificationTests() { @autoreleasepool {
+    // 1) Peer accepts TCP and immediately closes without sending any TLS data (closed/firewalled upstream port).
+    {
+        int listener = socket(AF_INET, SOCK_STREAM, 0); assert(listener >= 0);
+        sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        assert(!bind(listener, (sockaddr *)&addr, sizeof(addr)) && !listen(listener, 2));
+        socklen_t len = sizeof(addr); assert(!getsockname(listener, (sockaddr *)&addr, &len));
+        uint16_t port = ntohs(addr.sin_port);
+        std::thread server([listener]() {
+            int fd = accept(listener, nullptr, nullptr); assert(fd >= 0);
+            close(fd); close(listener);
+        });
+        MLConnection *conn = [MLConnection new];
+        MLConnectErrorDelegate *del = [MLConnectErrorDelegate new]; conn.delegate = del;
+        [conn connectToHost:@"127.0.0.1" port:port];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (!del.lastError && deadline.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        assert(del.lastError != nil);
+        assert(del.lastError.code == (NSInteger)Code::Reach);
+        assert([del.lastError.localizedDescription isEqualToString:NSLocalizedString(@"The server could not be reached", nil)]);
+        [conn disconnect]; server.join();
+    }
+    // 2) Peer responds with plain HTTP instead of TLS (genuine TLS negotiation failure).
+    {
+        int listener = socket(AF_INET, SOCK_STREAM, 0); assert(listener >= 0);
+        sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        assert(!bind(listener, (sockaddr *)&addr, sizeof(addr)) && !listen(listener, 2));
+        socklen_t len = sizeof(addr); assert(!getsockname(listener, (sockaddr *)&addr, &len));
+        uint16_t port = ntohs(addr.sin_port);
+        std::thread server([listener]() {
+            int fd = accept(listener, nullptr, nullptr); assert(fd >= 0);
+            int one = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+            timeval timeout{5, 0}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            uint8_t buf[256]; assert(recv(fd, buf, sizeof(buf), 0) > 0);
+            const char resp[] = "HTTP/1.1 400 Bad Request\r\n\r\n";
+            assert(send(fd, resp, sizeof(resp) - 1, 0) == (ssize_t)(sizeof(resp) - 1));
+            shutdown(fd, SHUT_WR);
+            while (recv(fd, buf, sizeof(buf), 0) > 0) {}
+            close(fd); close(listener);
+        });
+        MLConnection *conn = [MLConnection new];
+        MLConnectErrorDelegate *del = [MLConnectErrorDelegate new]; conn.delegate = del;
+        [conn connectToHost:@"127.0.0.1" port:port];
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (!del.lastError && deadline.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        assert(del.lastError != nil);
+        assert(del.lastError.code != (NSInteger)Code::Reach);
+        assert([del.lastError.localizedDescription isEqualToString:NSLocalizedString(@"TLS negotiation failed", nil)]);
+        [conn disconnect]; server.join();
+    }
+    printf("PASS: closed/dropped ports report unreachable while protocol mismatches report TLS negotiation failed\n");
+} }
 void MLReconnectPolicyTests();
 int main(int argc, const char *argv[]) {
     if(argc==2 && !strcmp(argv[1],"--reconnect-transport")){for(int terminal=0;terminal<3;++terminal)recoveryTransportTest(terminal);return 0;}
     if(argc==2 && !strcmp(argv[1],"--reconnect-policy")){MLReconnectPolicyTests();return 0;}
     if (argc==2 && !strcmp(argv[1],"--delayed-talk-indicators")) { talkIndicatorTests(true); return 0; }
-    keepaliveTimingTests(); imageMessageConfigTests(); talkIndicatorTests(); permissionDeniedTests(); runTransport(false); runTransport(true); return 0;
+    keepaliveTimingTests(); imageMessageConfigTests(); talkIndicatorTests(); permissionDeniedTests(); handshakeErrorClassificationTests(); runTransport(false); runTransport(true); return 0;
 }

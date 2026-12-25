@@ -13,6 +13,7 @@
 #include <mumble/PacketDataStream.hpp>
 #include <openssl/evp.h>
 #include <openssl/err.h>
+#include <openssl/ssl.h>
 #include <netdb.h>
 #include <cmath>
 #include <deque>
@@ -291,22 +292,25 @@ static bool MLSetIdentity(Connection &conn, NSArray *identities) {
     };
     Connection::Feedback fb; fb.timeout = [] { return 1000; }; fb.timeouts = [] { return 10; }; fb.opened = [] {}; fb.closed = [&] { failure = Code::Disconnect; }; fb.failed = [&](Code c) { failure = c; };
     fb.pack = [&](tcp::Pack &packet) {
-        lastPacket = MLClock::now(); uint16_t type = Endian::toHost(packet.header().type); auto raw = packet.data();
-        auto forward = [&]() { NSData *d = MLData(raw); [self deliver:state block:^{ [self.model receiveType:type data:d]; }]; };
+        lastPacket = MLClock::now();
+        MLConnection *connSelf = self;
+        auto ownedState = state;
+        uint16_t type = Endian::toHost(packet.header().type);
+        auto raw = packet.data();
         switch (static_cast<tcp::Message::Type>(type)) {
             case tcp::Message::Type::Ping: { MumbleTCP::Ping r; if (!r.ParseFromArray(raw.data(), (int)raw.size())) break; if (r.has_timestamp()) { uint64_t cur = nowUs(); if (cur >= r.timestamp()) tcpPing.recordSampleMs((double)(cur - r.timestamp()) / 1000.0); } if (r.has_good() || r.has_lost()) lossEst.recordUplink(r.good(), r.lost()); publishStats(); break; }
             case tcp::Message::Type::Version: {
                 MumbleTCP::Version v; if (!v.ParseFromArray(raw.data(), (int)raw.size())) break;
                 Version num = v.has_version_v2() ? Version(v.version_v2()) : Version(v.version_v1()); modernVoice = num.major > 1 || (num.major == 1 && num.minor >= 5);
                 NSString *txt = [NSString stringWithFormat:@"%u.%u.%u", num.major, num.minor, num.patch], *rel = MLString(v.release()), *os = MLString(v.os()), *osv = MLString(v.os_version());
-                [self deliver:state block:^{ self->_serverVersion = txt; self->_serverRelease = rel; self->_serverOSName = os; self->_serverOSVersion = osv; }]; break;
+                [connSelf deliver:ownedState block:^{ connSelf->_serverVersion = txt; connSelf->_serverRelease = rel; connSelf->_serverOSName = os; connSelf->_serverOSVersion = osv; }]; break;
             }
-            case tcp::Message::Type::Reject: { MumbleTCP::Reject m; if (!m.ParseFromArray(raw.data(), (int)raw.size())) break; rejected = true; MLRejectReason r = (MLRejectReason)m.type(); NSString *e = MLString(m.reason()); [self deliver:state block:^{ [self handleRejectedReason:r explanation:e]; }]; break; }
+            case tcp::Message::Type::Reject: { MumbleTCP::Reject m; if (!m.ParseFromArray(raw.data(), (int)raw.size())) break; rejected = true; MLRejectReason r = (MLRejectReason)m.type(); NSString *e = MLString(m.reason()); [connSelf deliver:ownedState block:^{ [connSelf handleRejectedReason:r explanation:e]; }]; break; }
             case tcp::Message::Type::CryptSetup: {
                 MumbleTCP::CryptSetup m; if (!m.ParseFromArray(raw.data(), (int)raw.size())) break;
                 auto view = [](const std::string &v) -> BufViewConst { return {reinterpret_cast<const std::byte *>(v.data()), v.size()}; };
-                if (m.key().size() == 16 && m.client_nonce().size() == 16 && m.server_nonce().size() == 16) { if (crypt.setup(view(m.key()), view(m.client_nonce()), view(m.server_nonce())) && !self.forceTCP) state->probeUDP = true; }
-                else if (m.server_nonce().size() == 16) { crypt.resync(view(m.server_nonce())); ++cryptResyncs; lastUDP = {}; if (!self.forceTCP) state->probeUDP = true; publishStats(); }
+                if (m.key().size() == 16 && m.client_nonce().size() == 16 && m.server_nonce().size() == 16) { if (crypt.setup(view(m.key()), view(m.client_nonce()), view(m.server_nonce())) && !connSelf.forceTCP) ownedState->probeUDP = true; }
+                else if (m.server_nonce().size() == 16) { crypt.resync(view(m.server_nonce())); ++cryptResyncs; lastUDP = {}; if (!connSelf.forceTCP) ownedState->probeUDP = true; publishStats(); }
                 else if (!m.has_key() && !m.has_server_nonce() && crypt.valid) { MumbleTCP::CryptSetup r; r.set_client_nonce(crypt.sendNonce.data(), crypt.sendNonce.size()); write(r); } break;
             }
             case tcp::Message::Type::UDPTunnel: receiveVoice(raw); break;
@@ -314,18 +318,34 @@ static bool MLSetIdentity(Connection &conn, NSArray *identities) {
                 MumbleTCP::UserRemove m;
                 if (m.ParseFromArray(raw.data(), (int)raw.size()) && m.session() == ownSession) {
                     rejected = true; NSData *d = MLData(raw); NSString *reason = MLString(m.reason());
-                    [self deliver:state block:^{ self.automaticReconnectEnabled = NO; self->_restoringSession = NO; self->_hasJoinedSession = NO; [self.model receiveType:type data:d]; if (!state->halt) [self finishReconnectWithError:MLNetworkError(reason.length ? reason : NSLocalizedString(@"Connection closed", nil), (NSInteger)Code::Disconnect)]; }];
-                } else forward(); break;
+                    [connSelf deliver:ownedState block:^{ connSelf.automaticReconnectEnabled = NO; connSelf->_restoringSession = NO; connSelf->_hasJoinedSession = NO; [connSelf.model receiveType:type data:d]; if (!ownedState->halt) [connSelf finishReconnectWithError:MLNetworkError(reason.length ? reason : NSLocalizedString(@"Connection closed", nil), (NSInteger)Code::Disconnect)]; }];
+                } else { NSData *d = MLData(raw); [connSelf deliver:ownedState block:^{ [connSelf.model receiveType:type data:d]; }]; }
+                break;
             }
             case tcp::Message::Type::CodecVersion: { MumbleTCP::CodecVersion m; if (m.ParseFromArray(raw.data(), (int)raw.size()) && !m.opus()) failure = Code::Unsupport; break; }
-            case tcp::Message::Type::ServerSync: { MumbleTCP::ServerSync m; if (m.ParseFromArray(raw.data(), (int)raw.size())) { synchronized = true; ownSession = m.session(); uint32_t bw = m.max_bandwidth(); [self deliver:state block:^{ [[MLAudio sharedAudio] setBandwidthLimit:bw]; }]; } [[fallthrough]]; }
-            default: forward(); break;
+            case tcp::Message::Type::ServerSync: { MumbleTCP::ServerSync m; if (m.ParseFromArray(raw.data(), (int)raw.size())) { synchronized = true; ownSession = m.session(); uint32_t bw = m.max_bandwidth(); [connSelf deliver:ownedState block:^{ [[MLAudio sharedAudio] setBandwidthLimit:bw]; }]; } [[fallthrough]]; }
+            default: { NSData *d = MLData(raw); [connSelf deliver:ownedState block:^{ [connSelf.model receiveType:type data:d]; }]; break; }
         }
     };
     Code hs = (*conn)(fb, [&]() { return state->halt.load(); });
     if (hs != Code::Success) {
-        if (!state->halt && hs != Code::Cancel) { unsigned long tc = ERR_peek_last_error(); char r[256]{}; if (tc) ERR_error_string_n(tc, r, sizeof(r)); NSLog(@"TLS handshake failed: transport=%d, OpenSSL=%s", (int)hs, tc ? r : "no queued TLS error"); }
-        cleanup(); [self deliver:state block:^{ [self transportFailed:MLNetworkError(NSLocalizedString(@"TLS negotiation failed", nil), (NSInteger)hs) opened:NO retryable:YES]; }]; return;
+        unsigned long tc = ERR_peek_last_error();
+#ifdef SSL_R_UNEXPECTED_EOF_WHILE_READING
+        bool hasTLSError = tc != 0 && !(ERR_GET_LIB(tc) == ERR_LIB_SSL && ERR_GET_REASON(tc) == SSL_R_UNEXPECTED_EOF_WHILE_READING);
+#else
+        bool hasTLSError = tc != 0;
+#endif
+        uint8_t peek[1]{};
+        ssize_t pn = !hasTLSError ? recv(fd, peek, sizeof(peek), MSG_PEEK | MSG_DONTWAIT) : 0;
+        bool tlsFailed = hasTLSError || (pn > 0 && peek[0] != 0x16);
+        if (!state->halt && hs != Code::Cancel) {
+            char r[256]{}; if (tc) ERR_error_string_n(tc, r, sizeof(r));
+            NSLog(@"%s: transport=%d, OpenSSL=%s", tlsFailed ? "TLS handshake failed" : "Connection closed before TLS response", (int)hs, tc ? r : "no queued TLS error");
+        }
+        cleanup();
+        NSString *msg = tlsFailed ? NSLocalizedString(@"TLS negotiation failed", nil) : NSLocalizedString(@"The server could not be reached", nil);
+        NSInteger code = tlsFailed ? (NSInteger)hs : (NSInteger)Code::Reach;
+        [self deliver:state block:^{ [self transportFailed:MLNetworkError(msg, code) opened:NO retryable:YES]; }]; return;
     }
     NSMutableArray *peer = [NSMutableArray array], *sysCerts = [NSMutableArray array];
     for (auto &c : conn->peerCert()) { NSData *der = MLData(c.der()); if (MLCertificate *it = [MLCertificate certificateWithCertificate:der privateKey:nil]) [peer addObject:it]; if (SecCertificateRef nat = SecCertificateCreateWithData(nullptr, (__bridge CFDataRef)der)) [sysCerts addObject:CFBridgingRelease(nat)]; }

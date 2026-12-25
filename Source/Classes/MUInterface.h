@@ -209,7 +209,7 @@ static inline void MUConfigureFormCell(UITableViewCell *cell, NSString *title, U
     [stack registerForTraitChanges:@[UITraitPreferredContentSizeCategory.class] withHandler:^(__kindof UIView *v, UITraitCollection *p) { apply(v); }];
     [cell.contentView addSubview:stack];
     MUPinEdges(stack, cell.contentView.layoutMarginsGuide, UIEdgeInsetsZero);
-    [cell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
+    NSLayoutConstraint *h = [cell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:52]; h.priority = UILayoutPriorityRequired - 1; h.active = YES;
     apply(stack);
 }
 static inline void MUConfigureDetailTable(UITableViewController *c, NSString *title) {

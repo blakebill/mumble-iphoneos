@@ -3,7 +3,7 @@
 #import "MUTextMessage.h"
 #import "MUDataURL.h"
 #import "MLClient.h"
-#import "FMDatabase.h"
+#import <sqlite3.h>
 @import ImageIO;
 @interface MUStoredMessage : NSObject @property(nonatomic) int64_t identifier; @property(nonatomic,strong) MUTextMessage *metadata; @property(nonatomic,copy) NSArray<NSData *> *fallbackOrig, *fallbackThumb; @end
 @implementation MUStoredMessage @end
@@ -93,18 +93,22 @@ static MUTextMessage *MUMessageWithImages(MUTextMessage *m, NSArray<UIImage *> *
     c.isDirectMessage = m.isDirectMessage; c.isCustomDestination = m.isCustomDestination; c.effectIdentifier = m.effectIdentifier; c.replyAuthor = m.replyAuthor; c.replyPreview = m.replyPreview; return c;
 }
 @implementation MUMessagesDatabase {
-    dispatch_queue_t _queue; FMDatabase *_db; NSMutableArray<MUStoredMessage *> *_records;
+    dispatch_queue_t _queue; sqlite3 *_db; sqlite3_stmt *_insStmt, *_delStmt, *_origStmt, *_thumbStmt; NSString *_dbPath;
+    NSMutableArray<MUStoredMessage *> *_records;
     NSCache<NSNumber *, MUTextMessage *> *_previewCache; NSMutableDictionary<NSNumber *, MUPreviewRequest *> *_previewRequests;
 }
 - (id)init {
     if (!(self = [super init])) return nil;
     _records = [NSMutableArray array]; _previewRequests = [NSMutableDictionary dictionary]; _previewCache = [NSCache new]; _previewCache.countLimit = 128; _previewCache.totalCostLimit = 24 * 1024 * 1024;
     _queue = dispatch_queue_create("com.rubycore.mumble.messages", dispatch_queue_attr_make_with_autorelease_frequency(DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM));
-    _db = [[FMDatabase alloc] initWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"msg-%@.db", NSUUID.UUID.UUIDString]]];
-    dispatch_async(_queue, ^{ if (![self->_db open]) NSLog(@"Message storage unavailable: %@", self->_db.lastErrorMessage); else self->_db.shouldCacheStatements = YES; [self->_db executeUpdate:@"CREATE TABLE IF NOT EXISTS msg (id INTEGER PRIMARY KEY AUTOINCREMENT, orig BLOB, thumb BLOB)"]; [self->_db executeUpdate:@"PRAGMA journal_mode=MEMORY"]; [self->_db executeUpdate:@"PRAGMA synchronous=OFF"]; });
+    _dbPath = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"msg-%@.db", NSUUID.UUID.UUIDString]];
+    dispatch_async(_queue, ^{
+        if (sqlite3_open_v2(self->_dbPath.fileSystemRepresentation, &self->_db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) { NSLog(@"Message storage unavailable: %s", self->_db ? sqlite3_errmsg(self->_db) : "open failed"); if (self->_db) { sqlite3_close(self->_db); self->_db = NULL; } return; }
+        sqlite3_exec(self->_db, "CREATE TABLE IF NOT EXISTS msg (id INTEGER PRIMARY KEY AUTOINCREMENT, orig BLOB, thumb BLOB); PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;", NULL, NULL, NULL);
+    });
     return self;
 }
-- (void)dealloc { FMDatabase *d = _db; NSString *p = d.databasePath; dispatch_async(_queue, ^{ [d close]; if (p) [NSFileManager.defaultManager removeItemAtPath:p error:nil]; }); }
+- (void)dealloc { sqlite3 *d = _db; sqlite3_stmt *s0 = _insStmt, *s1 = _delStmt, *s2 = _origStmt, *s3 = _thumbStmt; NSString *p = _dbPath; dispatch_async(_queue, ^{ sqlite3_finalize(s0); sqlite3_finalize(s1); sqlite3_finalize(s2); sqlite3_finalize(s3); if (d) sqlite3_close(d); if (p) [NSFileManager.defaultManager removeItemAtPath:p error:nil]; }); }
 - (NSInteger)count { NSAssert(NSThread.isMainThread, @"Message snapshots belong to the UI thread"); return _records.count; }
 - (void)addMessage:(MLTextMessage *)msg withHeading:(NSString *)heading andSentBySelf:(BOOL)selfSent completion:(void (^)(void))completion { [self addMessage:msg withHeading:heading senderName:nil senderSession:0 clusterKey:[NSString stringWithFormat:@"%@:%@", selfSent ? @"self" : @"in", heading ?: @""] isDirectMessage:NO isCustomDestination:NO sentBySelf:selfSent completion:^(MUTextMessage *s) { if (completion) completion(); }]; }
 - (void)addMessage:(MLTextMessage *)msg withHeading:(NSString *)heading senderName:(NSString *)senderName senderSession:(NSUInteger)senderSession clusterKey:(NSString *)clusterKey isDirectMessage:(BOOL)isDM isCustomDestination:(BOOL)isCustom sentBySelf:(BOOL)selfSent completion:(void (^)(MUTextMessage *))completion {
@@ -114,14 +118,29 @@ static MUTextMessage *MUMessageWithImages(MUTextMessage *m, NSArray<UIImage *> *
         for (NSString *url in msg.embeddedImages) @autoreleasepool { NSData *d = [MUDataURL dataFromDataURL:url], *tb = nil; CGSize sz = CGSizeZero; UIImage *pv = d ? MUMessageThumbnail(d, edge, &sz, &tb) : nil; if (pv) { [orig addObject:d]; [thumb addObject:tb ?: d]; [pvs addObject:pv]; [szs addObject:[NSValue valueWithCGSize:sz]]; } }
         NSString *text = nil, *effect = nil, *author = nil, *preview = nil; MUExtractRichHTMLMetadata(msg, &text, &effect, &author, &preview);
         MUStoredMessage *st = [MUStoredMessage new]; st.identifier = -1;
-        if (orig.count) { if ([self->_db executeUpdate:@"INSERT INTO msg (orig, thumb) VALUES (?, ?)", MUPackBlobs(orig), MUPackBlobs(thumb)]) st.identifier = self->_db.lastInsertRowId; else { st.fallbackOrig = orig; st.fallbackThumb = thumb; NSLog(@"Message write failed: %@", self->_db.lastErrorMessage); } }
+        if (orig.count) {
+            NSData *pOrig = MUPackBlobs(orig), *pThumb = MUPackBlobs(thumb); BOOL ok = NO;
+            if (self->_db && (self->_insStmt || sqlite3_prepare_v2(self->_db, "INSERT INTO msg (orig, thumb) VALUES (?, ?)", -1, &self->_insStmt, NULL) == SQLITE_OK)) {
+                sqlite3_bind_blob(self->_insStmt, 1, pOrig.bytes ?: "", (int)pOrig.length, SQLITE_STATIC);
+                sqlite3_bind_blob(self->_insStmt, 2, pThumb.bytes ?: "", (int)pThumb.length, SQLITE_STATIC);
+                ok = sqlite3_step(self->_insStmt) == SQLITE_DONE; sqlite3_reset(self->_insStmt); sqlite3_clear_bindings(self->_insStmt);
+            }
+            if (ok) st.identifier = sqlite3_last_insert_rowid(self->_db); else { st.fallbackOrig = orig; st.fallbackThumb = thumb; NSLog(@"Message write failed: %s", self->_db ? sqlite3_errmsg(self->_db) : "db closed"); }
+        }
         MUTextMessage *meta = [MUTextMessage textMessageWithHeading:heading ?: @"" andMessage:text ?: @"" andEmbeddedLinks:msg.embeddedLinks ?: @[] andEmbeddedImages:@[] andTimestampDate:now isSentBySelf:selfSent];
         meta.embeddedImageSizes = szs; meta.senderName = senderName; meta.senderSession = senderSession; meta.clusterKey = clusterKey ?: [NSString stringWithFormat:@"%@:%@", selfSent ? @"self" : @"in", heading ?: @""]; meta.isDirectMessage = isDM; meta.isCustomDestination = isCustom; meta.effectIdentifier = effect; meta.replyAuthor = author; meta.replyPreview = preview;
         st.metadata = meta; MUTextMessage *disp = pvs.count ? MUMessageWithImages(meta, pvs) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{ NSNumber *k = @(self->_records.count); [self->_records addObject:st]; if (disp) [self->_previewCache setObject:disp forKey:k cost:MUMessageImageCost(disp)]; if (completion) completion(meta); });
     });
 }
-- (NSArray<NSData *> *)blobsForRecord:(MUStoredMessage *)rec column:(NSString *)col fallback:(NSArray<NSData *> *)fb { if (fb) return fb; if (rec.identifier < 0) return @[]; FMResultSet *r = [_db executeQuery:[NSString stringWithFormat:@"SELECT %@ FROM msg WHERE id=?", col], @(rec.identifier)]; NSData *d = [r next] ? [r dataForColumnIndex:0] : nil; [r close]; return d ? MUUnpackBlobs(d) : @[]; }
+- (NSArray<NSData *> *)blobsForRecord:(MUStoredMessage *)rec orig:(BOOL)orig fallback:(NSArray<NSData *> *)fb {
+    if (fb) return fb; if (rec.identifier < 0 || !_db) return @[];
+    sqlite3_stmt **slot = orig ? &_origStmt : &_thumbStmt;
+    if (!*slot && sqlite3_prepare_v2(_db, orig ? "SELECT orig FROM msg WHERE id=?" : "SELECT thumb FROM msg WHERE id=?", -1, slot, NULL) != SQLITE_OK) return @[];
+    sqlite3_stmt *st = *slot; sqlite3_bind_int64(st, 1, rec.identifier); NSData *d = nil;
+    if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_type(st, 0) != SQLITE_NULL) { int n = sqlite3_column_bytes(st, 0); const void *b = sqlite3_column_blob(st, 0); if (n > 0 && b) d = [NSData dataWithBytes:b length:(NSUInteger)n]; }
+    sqlite3_reset(st); sqlite3_clear_bindings(st); return d ? MUUnpackBlobs(d) : @[];
+}
 - (MUTextMessage *)messageAtIndex:(NSInteger)row { return [self messageAtIndex:row prefetch:NO]; }
 - (void)prefetchMessagesAtIndexes:(NSIndexSet *)indexes { __block NSUInteger n = 0; [indexes enumerateIndexesUsingBlock:^(NSUInteger r, BOOL *stop) { [self messageAtIndex:(NSInteger)r prefetch:YES]; *stop = ++n >= 16; }]; }
 - (void)cancelPrefetchAtIndexes:(NSIndexSet *)indexes { [indexes enumerateIndexesUsingBlock:^(NSUInteger r, BOOL *stop) { NSNumber *k = @(r); MUPreviewRequest *q = self->_previewRequests[k]; if (q.prefetch) { q.cancelled = YES; [self->_previewRequests removeObjectForKey:k]; } }]; }
@@ -135,7 +154,7 @@ static MUTextMessage *MUMessageWithImages(MUTextMessage *m, NSArray<UIImage *> *
         MUPreviewRequest *req = [MUPreviewRequest new]; req.prefetch = prefetch; _previewRequests[key] = req;
         dispatch_async(_queue, ^{
             if (req.cancelled) return; NSMutableArray<UIImage *> *pvs = [NSMutableArray array];
-            for (NSData *d in [self blobsForRecord:st column:@"thumb" fallback:st.fallbackThumb]) @autoreleasepool { UIImage *img = MUDecodeThumb(d); if (img) [pvs addObject:img]; }
+            for (NSData *d in [self blobsForRecord:st orig:NO fallback:st.fallbackThumb]) @autoreleasepool { UIImage *img = MUDecodeThumb(d); if (img) [pvs addObject:img]; }
             MUTextMessage *disp = MUMessageWithImages(meta, pvs);
             dispatch_async(dispatch_get_main_queue(), ^{ if (self->_previewRequests[key] != req) return; [self->_previewRequests removeObjectForKey:key]; if (req.cancelled || st.metadata != meta) return; [self->_previewCache setObject:disp forKey:key cost:MUMessageImageCost(disp)]; if (self.messageDidLoad) self.messageDidLoad(row, disp); });
         });
@@ -145,12 +164,12 @@ static MUTextMessage *MUMessageWithImages(MUTextMessage *m, NSArray<UIImage *> *
 - (void)clearMessageAtIndex:(NSInteger)row {
     NSAssert(NSThread.isMainThread, @"Message snapshots belong to the UI thread"); if (row < 0 || row >= (NSInteger)_records.count) return;
     MUStoredMessage *st = _records[row]; st.metadata = nil; [_previewCache removeObjectForKey:@(row)]; _previewRequests[@(row)].cancelled = YES; [_previewRequests removeObjectForKey:@(row)];
-    dispatch_async(_queue, ^{ if (st.identifier >= 0) [self->_db executeUpdate:@"DELETE FROM msg WHERE id=?", @(st.identifier)]; st.fallbackOrig = st.fallbackThumb = nil; });
+    dispatch_async(_queue, ^{ if (st.identifier >= 0 && self->_db && (self->_delStmt || sqlite3_prepare_v2(self->_db, "DELETE FROM msg WHERE id=?", -1, &self->_delStmt, NULL) == SQLITE_OK)) { sqlite3_bind_int64(self->_delStmt, 1, st.identifier); sqlite3_step(self->_delStmt); sqlite3_reset(self->_delStmt); sqlite3_clear_bindings(self->_delStmt); } st.fallbackOrig = st.fallbackThumb = nil; });
 }
 - (void)loadOrigForRow:(NSInteger)row decode:(BOOL)decode completion:(void (^)(NSArray *))completion {
     NSAssert(NSThread.isMainThread, @"Message snapshots belong to the UI thread"); if (row < 0 || row >= (NSInteger)_records.count || !_records[row].metadata) { if (completion) completion(@[]); return; }
     MUStoredMessage *st = _records[row];
-    dispatch_async(_queue, ^{ NSArray<NSData *> *blobs = [self blobsForRecord:st column:@"orig" fallback:st.fallbackOrig]; NSArray *res = blobs; if (decode) { NSMutableArray *imgs = [NSMutableArray arrayWithCapacity:blobs.count]; for (NSData *d in blobs) @autoreleasepool { UIImage *i = [UIImage imageWithData:d]; if (i) [imgs addObject:i]; } res = imgs; } dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(st.metadata ? res : @[]); }); });
+    dispatch_async(_queue, ^{ NSArray<NSData *> *blobs = [self blobsForRecord:st orig:YES fallback:st.fallbackOrig]; NSArray *res = blobs; if (decode) { NSMutableArray *imgs = [NSMutableArray arrayWithCapacity:blobs.count]; for (NSData *d in blobs) @autoreleasepool { UIImage *i = [UIImage imageWithData:d]; if (i) [imgs addObject:i]; } res = imgs; } dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(st.metadata ? res : @[]); }); });
 }
 - (void)loadImageDataAtIndex:(NSInteger)row completion:(void (^)(NSArray<NSData *> *))completion { [self loadOrigForRow:row decode:NO completion:completion]; }
 - (void)loadImagesAtIndex:(NSInteger)row completion:(void (^)(NSArray<UIImage *> *))completion { [self loadOrigForRow:row decode:YES completion:completion]; }

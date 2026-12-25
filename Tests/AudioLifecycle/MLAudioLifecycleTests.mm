@@ -6,6 +6,10 @@
 #include "../../Dependencies/libmumble/include/mumble/Opus.hpp"
 #include <atomic>
 #include <algorithm>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 // Exercise the legacy interruption compatibility path even on the iOS 27 test host.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -378,6 +382,23 @@ static void VoiceQualityTests(void) {
     }
     Check(speech>quiet+.3f && speech>.5f,@"Live SNR switch has no response to voice above a quiet noise floor");
     Check([[detector valueForKey:@"_sequence"] unsignedLongLongValue]>sequence,@"Detection switch reset packet sequencing");
+    // Above-floor (-42 dBFS) stationary broadband noise adaptation vs harmonic speech onset
+    AVAudioPCMBuffer *snrFrame=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:960]; snrFrame.frameLength=960;
+    for (NSUInteger f=0;f<40;++f) {
+        for (UInt32 i=0;i<960;++i) { random=random*1664525+1013904223; snrFrame.floatChannelData[0][i]=((int32_t)random/(float)INT32_MAX)*0.008f; }
+        [detector capture:snrFrame];
+    }
+    float stationaryNoiseProb=detector.speechProbablity;
+    float speechInNoiseProb=0.f;
+    for (NSUInteger f=0;f<10;++f) {
+        for (UInt32 i=0;i<960;++i) {
+            random=random*1664525+1013904223;
+            float n=((int32_t)random/(float)INT32_MAX)*0.008f;
+            snrFrame.floatChannelData[0][i]=n+0.15f*sinf(2.f*(float)M_PI*180.f*i/48000.f)+0.08f*sinf(2.f*(float)M_PI*540.f*i/48000.f)+0.05f*sinf(2.f*(float)M_PI*1200.f*i/48000.f);
+        }
+        [detector capture:snrFrame]; speechInNoiseProb=std::max(speechInNoiseProb,detector.speechProbablity);
+    }
+    Check(stationaryNoiseProb<0.25f && speechInNoiseProb>0.75f,@"Accelerate vDSP SNR VAD failed to reject -42 dBFS broadband noise or detect speech over it");
     settings.vadKind=MLVADKindAmplitude; settings.vadMin=.2; settings.vadMax=.4;
     [detector updateAudioSettings:&settings]; [detector copyAudioOutputMixerDebugInfo];
     Check(detector.speechProbablity==0,@"Switching back to amplitude retained the SNR detector reading");
@@ -1369,6 +1390,18 @@ static void ConfigurationReconciliationTests(Class test){
     Check(engineStarts==before+1 && !(session.options&AVAudioSessionCategoryOptionDefaultToSpeaker),@"Settings changed during activation construct an obsolete graph");Cleanup(audio);
     Record(@"configuration changes during activation and graph construction settle on the latest route before publishing running");
 }
+@interface MLTestPingerDelegate : NSObject <MLServerPingerDelegate>
+@property(nonatomic) NSUInteger count;
+@property(nonatomic) BOOL onMainThread;
+@property(nonatomic) MLServerPingerResult last;
+@end
+@implementation MLTestPingerDelegate
+- (void)serverPingerResult:(MLServerPingerResult *)result {
+    self.onMainThread=NSThread.isMainThread;
+    if (result) self.last=*result;
+    ++self.count;
+}
+@end
 static void RunTests(void) {
     results=[NSMutableArray array];
     legacy=getenv("ML_AUDIO_TEST_LEGACY")!=nullptr;
@@ -1642,6 +1675,49 @@ static void RunTests(void) {
                 [clientVersion setOverrideOSName:origOS];
                 [clientVersion setOverrideOSVersion:origOSVer];
             }
+        }
+        {
+            // Local UDP loopback test for Network.framework MLServerPinger (IPv4 + dealloc cycle check)
+            int fd=socket(AF_INET,SOCK_DGRAM,0);
+            Check(fd>=0,@"Failed to open loopback UDP probe socket");
+            sockaddr_in addr{}; addr.sin_family=AF_INET; addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+            Check(bind(fd,(sockaddr *)&addr,sizeof(addr))==0,@"Failed to bind loopback UDP probe socket");
+            socklen_t len=sizeof(addr); getsockname(fd,(sockaddr *)&addr,&len);
+            uint16_t port=ntohs(addr.sin_port);
+            timeval tv{3,0}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
+            std::atomic_bool reqOK{false};
+            std::thread server([fd,&reqOK]{
+                uint8_t buf[24]{}; sockaddr_storage sender{}; socklen_t slen=sizeof(sender);
+                ssize_t n=recvfrom(fd,buf,sizeof(buf),0,(sockaddr *)&sender,&slen);
+                if (n==12) {
+                    reqOK.store(true);
+                    uint32_t ver=htonl(0x10500), cur=htonl(4), maxU=htonl(16), bw=htonl(96000);
+                    memcpy(buf+0,&ver,4); memcpy(buf+12,&cur,4); memcpy(buf+16,&maxU,4); memcpy(buf+20,&bw,4);
+                    sendto(fd,buf,24,0,(sockaddr *)&sender,slen);
+                }
+                close(fd);
+            });
+            MLTestPingerDelegate *del=[MLTestPingerDelegate new];
+            __weak MLServerPinger *weakPinger=nil;
+            @autoreleasepool {
+                MLServerPinger *pinger=[[MLServerPinger alloc] initWithHostname:@"127.0.0.1" port:[NSString stringWithFormat:@"%u",port]];
+                pinger.delegate=del;
+                weakPinger=pinger;
+                Wait(^BOOL{return del.count==1;});
+                pinger.delegate=nil;
+                pinger=nil;
+            }
+            server.join();
+            Check(reqOK.load() && del.count==1 && del.onMainThread && del.last.version==0x10500 && del.last.cur_users==4 && del.last.max_users==16 && del.last.bandwidth==96000 && del.last.ping>=0.0 && del.last.ping<2.0,
+                  @"Network.framework MLServerPinger failed loopback UDP ping roundtrip");
+            Check(weakPinger==nil,@"Network.framework MLServerPinger leaked via a retain cycle on dealloc");
+            @autoreleasepool {
+                MLServerPinger *bad0=[[MLServerPinger alloc] initWithHostname:@"127.0.0.1" port:@"0"];
+                MLServerPinger *badHi=[[MLServerPinger alloc] initWithHostname:@"127.0.0.1" port:@"99999"];
+                MLServerPinger *badEmpty=[[MLServerPinger alloc] initWithHostname:@"" port:@"64738"];
+                Check(bad0 && badHi && badEmpty,@"Invalid MLServerPinger parameters crashed");
+            }
+            Record(@"Network.framework MLServerPinger loopback UDP roundtrip, main-thread delivery and zero-retain-cycle dealloc");
         }
         }
         [results addObject:@"ALL TESTS PASSED"];

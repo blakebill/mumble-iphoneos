@@ -46,7 +46,7 @@
     [f addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
     [f addTarget:self action:@selector(textFieldDidEndOnExit:) forControlEvents:UIControlEventEditingDidEndOnExit];
     _editingField = f; [_editingCell.contentView addSubview:f]; MUPinEdges(f, _editingCell.contentView.layoutMarginsGuide, UIEdgeInsetsZero);
-    [_editingCell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
+    NSLayoutConstraint *h = [_editingCell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:52]; h.priority = UILayoutPriorityRequired - 1; h.active = YES;
     dispatch_async(dispatch_get_main_queue(), ^{ if (self->_editingField == f && f.window) [f becomeFirstResponder]; });
 }
 - (void)addButtonClicked:(id)sender {

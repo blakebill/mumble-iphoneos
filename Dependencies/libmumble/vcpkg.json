@@ -6,8 +6,7 @@
   "dependencies": [
     "openssl",
     "opus",
-    "protobuf",
-    "speexdsp"
+    "protobuf"
   ],
   "features": {
     "tests": {

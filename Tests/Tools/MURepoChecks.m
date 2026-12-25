@@ -320,7 +320,7 @@ static void UpdateLicenses(NSString *root) {
     if (rBegin.location == NSNotFound || rEnd.location == NSNotFound || rEnd.location < rBegin.location) Fail(@"Missing license section markers in Legal.txt");
 
     NSMutableString *notices = [NSMutableString stringWithFormat:@"%@\n", begin];
-    NSArray<NSString *> *names = @[@"libmumble", @"ipxx", @"quickpool", @"openssl", @"opus", @"speexdsp", @"protobuf", @"abseil", @"utf8-range"];
+    NSArray<NSString *> *names = @[@"libmumble", @"ipxx", @"quickpool", @"openssl", @"opus", @"protobuf", @"abseil", @"utf8-range"];
     for (NSString *name in names) {
         NSString *noticePath = [root stringByAppendingPathComponent:[NSString stringWithFormat:@"Dependencies/Generated/licenses/%@.txt", name]];
         NSString *notice = [NSString stringWithContentsOfFile:noticePath encoding:NSUTF8StringEncoding error:&error];

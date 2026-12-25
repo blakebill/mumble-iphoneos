@@ -22,8 +22,12 @@ struct MUCallControlState: Sendable {
 struct MUCallControlStateProvider: ControlValueProvider {
     var previewValue: MUCallControlState { MUCallControlState() }
     func currentValue() async throws -> MUCallControlState {
-        let s = Activity<MUCallActivityAttributes>.activities.first?.content.state
-        return MUCallControlState(isSelfMuted: s?.isSelfMuted ?? false, isSelfDeafened: s?.isSelfDeafened ?? false)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let s = Activity<MUCallActivityAttributes>.activities.first?.content.state
+                continuation.resume(returning: MUCallControlState(isSelfMuted: s?.isSelfMuted ?? false, isSelfDeafened: s?.isSelfDeafened ?? false))
+            }
+        }
     }
 }
 

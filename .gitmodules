@@ -1,3 +1,0 @@
-[submodule "Dependencies/fmdb"]
-	path = Dependencies/fmdb
-	url = https://github.com/ccgus/fmdb.git

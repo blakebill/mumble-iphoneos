@@ -41,7 +41,7 @@
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     MUConfigureDetailTable(self, _quickConnect ? NSLocalizedString(@"Quick Connect", nil) : _editMode ? NSLocalizedString(@"Edit Favourite", nil) : NSLocalizedString(@"New Favourite", nil));
-    self.tableView.estimatedRowHeight = 44;
+    self.tableView.estimatedRowHeight = 52;
     UIBarButtonItem *cancel = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Cancel", nil) style:UIBarButtonItemStylePlain target:self action:@selector(cancelClicked:)];
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Done", nil) style:UIBarButtonItemStyleDone target:self action:@selector(doneClicked:)];
     if (_quickConnect) { cancel.image = [UIImage systemImageNamed:@"xmark"]; done.title = NSLocalizedString(@"Connect", nil); done.image = [UIImage systemImageNamed:@"arrow.right"]; }
