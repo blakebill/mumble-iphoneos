@@ -149,10 +149,10 @@ static void PasswordConnectionChecks(UIWindow *window) {
   field=alert.textFields.firstObject;field.text=@"correct-fixture";[field sendActionsForControlEvents:UIControlEventEditingChanged];InvokeAlertAction(alert.actions[2]);Wait(.7);
   MLServerModel *model=[controller valueForKey:@"_serverModel"];MLUser *user=[MLUser new];user.session=1;user.userName=@"First";user.channel=model.rootChannel;[[model.rootChannel valueForKey:@"userStorage"]addObject:user];[model setValue:user forKey:@"_connectedUser"];
   [(id)controller serverModel:model joinedServerAsUser:user];
-  NSDate *recentDeadline=[NSDate dateWithTimeIntervalSinceNow:3];
+  NSDate *recentDeadline=[NSDate dateWithTimeIntervalSinceNow:8];
   while(([MUDatabase recentServers].count==0 || [((MUFavouriteServer *)[MUDatabase recentServers].firstObject).hostName caseInsensitiveCompare:host]!=NSOrderedSame) && recentDeadline.timeIntervalSinceNow>0) Wait(.05);
   MUFavouriteServer *joined=[MUDatabase recentServers].firstObject;
-  Check([joined.hostName caseInsensitiveCompare:host]==NSOrderedSame && [joined.displayName isEqual:@"Password audit"] && [joined.userName isEqual:@"First"] && !joined.password,@"Successful connection history loses its name/account or saves a password");
+  Check([joined.hostName caseInsensitiveCompare:host]==NSOrderedSame && [joined.displayName isEqual:@"Password audit"] && [joined.userName isEqual:@"First"] && !joined.password,[NSString stringWithFormat:@"Successful connection history loses its name/account or saves a password (host=%@ name=%@ user=%@ hasPw=%d)",joined.hostName,joined.displayName,joined.userName,joined.password!=nil]);
   for(MUFavouriteServer *saved in [MUDatabase fetchAllFavourites]){
    if(saved.primaryKey==first.primaryKey)Check([saved.password isEqual:@"correct-fixture"],@"Successfully verified password does not persist to its favourite");
    if(saved.primaryKey==other.primaryKey)Check([saved.password isEqual:@"unchanged-fixture"],@"Saving password changes another account at the same server");

@@ -52,6 +52,13 @@ struct MLNetworkState {
     void cancel() { halt = true; std::lock_guard g(mutex); if (socket >= 0) shutdown(socket, SHUT_RDWR); wake(); }
 };
 struct MLDNSLookupState { std::mutex mutex; bool done = false; std::vector<MLResolvedAddress> addresses; };
+static Version MLBundleClientVersion(void) {
+    NSString *s = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    NSArray<NSString *> *p = [s isKindOfClass:NSString.class] ? [s componentsSeparatedByString:@"."] : nil;
+    if (p.count >= 2 && p[0].integerValue > 0)
+        return Version((uint16_t)p[0].integerValue, (uint16_t)p[1].integerValue, p.count >= 3 ? (uint16_t)p[2].integerValue : 0);
+    return Version(1, 5, 3);
+}
 static NSError *MLNetworkError(NSString *t, NSInteger c) { return [NSError errorWithDomain:@"Mumble.LibMumble" code:c userInfo:@{NSLocalizedDescriptionKey: t ?: @"Connection failed"}]; }
 static std::vector<MLResolvedAddress> MLResolveAddresses(NSString *hostname, NSUInteger port, const std::shared_ptr<MLNetworkState> &state, int timeoutMs = 8000) {
     NSString *clean = MLNormalizeHostString(hostname); if (!clean.length || state->halt) return {};
@@ -355,7 +362,7 @@ static bool MLSetIdentity(Connection &conn, NSArray *identities) {
     [self deliver:state block:^{ self->_peerCertificates = [peer copy]; self->_peerCertificateChainTrusted = trusted; }];
     if (state->expectedCertificate.length && ![state->expectedCertificate isEqualToData:[(MLCertificate *)peer.firstObject certificate]]) { cleanup(); [self deliver:state block:^{ [self finishReconnectWithError:MLNetworkError(NSLocalizedString(@"The server certificate changed. Reconnect manually to review it.", nil), (NSInteger)Code::Invalid)]; }]; return; }
     if (!trusted && !acceptedLeaf) { cleanup(); [self deliver:state block:^{ [self handleUntrustedCertificates:peer]; }]; return; }
-    MLVersion *cv = MLVersion.sharedVersion; MumbleTCP::Version ver; ver.set_version_v1(lib::version().blob32()); ver.set_version_v2(lib::version().blob64()); ver.set_release(MLUTF8(cv.releaseString)); ver.set_os(MLUTF8(cv.osName));
+    MLVersion *cv = MLVersion.sharedVersion; Version pv = MLBundleClientVersion(); MumbleTCP::Version ver; ver.set_version_v1(pv.blob32()); ver.set_version_v2(pv.blob64()); ver.set_release(MLUTF8(cv.releaseString)); ver.set_os(MLUTF8(cv.osName));
     if (NSString *osv = cv.osVersion; osv.length) ver.set_os_version(MLUTF8(osv));
     if ((failure = write(ver)) != Code::Success) { cleanup(); [self deliver:state block:^{ [self transportFailed:MLNetworkError(NSLocalizedString(@"The connection was interrupted", nil), (NSInteger)failure) opened:NO retryable:YES]; }]; return; }
     [self deliver:state block:^{ [self transportOpened]; }];

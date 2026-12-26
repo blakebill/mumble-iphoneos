@@ -1,6 +1,6 @@
 # Native interface audit and updates
 
-This audit covers Home, Settings, public/favourite/LAN server lists, the channel tree, messages and recipient selection, image details, audio settings, certificate management and import/export, access tokens, legal notices, and server errors. The app version remains 1.5.0.
+This audit covers Home, Settings, public/favourite/LAN server lists, the channel tree, messages and recipient selection, image details, audio settings, certificate management and import/export, access tokens, legal notices, and server errors. The app version is 1.5.3.
 
 | Screen or component | Implementation and changes |
 | --- | --- |

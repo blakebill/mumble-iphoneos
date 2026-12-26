@@ -18,13 +18,13 @@
 }
 - (void)reloadFavourites {
     NSUInteger gen = ++_loadGeneration; __weak MUFavouriteServerListController *ws = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [MUDatabase performAsync:^{
         NSMutableArray *s = [MUDatabase fetchAllFavourites]; [s sortUsingSelector:@selector(compare:)];
         dispatch_async(dispatch_get_main_queue(), ^{
             MUFavouriteServerListController *c = ws; if (!c || gen != c->_loadGeneration) return;
             c->_favouriteServers = s; [c.tableView reloadData];
         });
-    });
+    }];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _favouriteServers.count; }
@@ -51,7 +51,7 @@
 - (void)deleteFavouriteAtIndexPath:(NSIndexPath *)ip {
     MUFavouriteServer *fav = _favouriteServers[ip.row]; [_favouriteServers removeObjectAtIndex:ip.row];
     [self.tableView deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationAutomatic]; ++_loadGeneration;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [MUDatabase deleteFavourite:fav]; });
+    [MUDatabase performAsync:^{ [MUDatabase deleteFavourite:fav]; }];
 }
 - (void)presentFavouriteEditorInEditMode:(BOOL)edit server:(MUFavouriteServer *)fav {
     MUFavouriteServerEditViewController *vc = [[MUFavouriteServerEditViewController alloc] initInEditMode:edit withContentOfFavouriteServer:fav];
@@ -62,6 +62,6 @@
 - (void)addButtonClicked:(id)sender { [self presentNewFavouriteDialog]; }
 - (void)doneButtonClicked:(id)sender {
     MUFavouriteServer *srv = [(MUFavouriteServerEditViewController *)sender copyFavouriteFromContent]; __weak MUFavouriteServerListController *ws = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [MUDatabase storeFavourite:srv]; dispatch_async(dispatch_get_main_queue(), ^{ [ws reloadFavourites]; }); });
+    [MUDatabase performAsync:^{ [MUDatabase storeFavourite:srv]; dispatch_async(dispatch_get_main_queue(), ^{ [ws reloadFavourites]; }); }];
 }
 @end

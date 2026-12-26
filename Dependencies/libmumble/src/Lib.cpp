@@ -18,7 +18,7 @@ using namespace mumble;
 static std::atomic_size_t g_initCount;
 
 Version lib::version() {
-	return { 1, 5, 0 };
+	return { 1, 5, 3 };
 }
 
 Code lib::init() {

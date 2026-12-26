@@ -166,10 +166,10 @@ typedef NS_ENUM(NSInteger, MUHomeList) { MUHomeListFavourites, MUHomeListLAN, MU
 - (void)appBecameActive:(NSNotification *)n { if (_homeVisible) [self startLANDiscovery]; }
 - (void)reloadFavourites {
     NSUInteger gen = ++_favouritesGeneration; _loadingFavourites = YES; __weak MUWelcomeScreenPhone *ws = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [MUDatabase performAsync:^{
         NSArray *favs = [[MUDatabase fetchAllFavourites] sortedArrayUsingSelector:@selector(compare:)], *rec = [MUDatabase recentServers];
         dispatch_async(dispatch_get_main_queue(), ^{ MUWelcomeScreenPhone *c = ws; if (c && c->_homeVisible && gen == c->_favouritesGeneration) { c->_pendingFavourites = favs; c->_pendingRecentServers = rec; [c schedulePendingUpdates]; } });
-    });
+    }];
 }
 - (void)reloadTables { [self.tableView reloadData]; [_lanTable reloadData]; }
 - (void)startLANDiscovery {

@@ -174,10 +174,10 @@ static BOOL MUCertificateMatchesStoredDigest(MLCertificate *cert, NSString *stor
     if (conn != _connection || _state != MUConnectionStateConnecting) return;
     [self transitionToState:MUConnectionStateAuthenticating];
     NSUInteger attempt = _connectionAttempt; NSString *u = [_username copy], *pw = [_password copy]; __weak MUConnectionController *ws = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [MUDatabase performAsync:^{
         NSArray *tokens = [MUDatabase accessTokensForServerWithHostname:conn.hostname port:conn.port];
         dispatch_async(dispatch_get_main_queue(), ^{ MUConnectionController *o = ws; if (o && o->_connection == conn && o->_connectionAttempt == attempt && o.state == MUConnectionStateAuthenticating) [conn authenticateWithUsername:u password:pw accessTokens:tokens]; });
-    });
+    }];
 }
 - (void)connection:(MLConnection *)c willReconnectAfterDelay:(NSTimeInterval)d attempt:(NSUInteger)a { if (c == _connection && _joinedSession) { [self transitionToState:MUConnectionStateReconnecting]; [(id<MLConnectionDelegate>)_serverRoot connection:c willReconnectAfterDelay:d attempt:a]; [self updateCallLiveActivity]; } }
 - (void)connectionDidRestoreSession:(MLConnection *)c { if (c == _connection && _joinedSession) { [self transitionToState:MUConnectionStateConnected]; [(id<MLConnectionDelegate>)_serverRoot connectionDidRestoreSession:c]; [self updateCallLiveActivity]; } }
@@ -188,10 +188,10 @@ static BOOL MUCertificateMatchesStoredDigest(MLCertificate *cert, NSString *stor
     [self transitionToState:MUConnectionStateAwaitingCertificate]; NSUInteger attempt = _connectionAttempt; MLCertificate *cert = conn.peerCertificates.firstObject;
     if (!cert) { [self showTerminalErrorWithTitle:NSLocalizedString(@"Unable to validate server certificate", nil) message:NSLocalizedString(@"Mumble was unable to validate the certificate chain of the server.", nil)]; return; }
     __weak MUConnectionController *ws = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    [MUDatabase performAsync:^{
         NSString *digest = [MUDatabase digestForServerWithHostname:conn.hostname port:conn.port];
         dispatch_async(dispatch_get_main_queue(), ^{ MUConnectionController *o = ws; if (o && o->_connection == conn && attempt == o->_connectionAttempt && [cert.certificate isEqual:conn.peerCertificates.firstObject.certificate]) [o showTrustDecisionForConnection:conn certificate:cert storedDigest:digest attempt:attempt]; });
-    });
+    }];
 }
 - (void)showTrustDecisionForConnection:(MLConnection *)conn certificate:(MLCertificate *)cert storedDigest:(NSString *)stored attempt:(NSUInteger)attempt {
     __weak MUConnectionController *ws = self;
@@ -199,7 +199,7 @@ static BOOL MUCertificateMatchesStoredDigest(MLCertificate *cert, NSString *stor
     if (stored) {
         BOOL upg = NO;
         if (MUCertificateMatchesStoredDigest(cert, stored, &upg)) {
-            if (upg) { NSString *up = MUCertificatePinnedDigest(cert), *h = [conn.hostname copy]; NSUInteger p = conn.port; dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [MUDatabase storeDigest:up forServerWithHostname:h port:p]; }); }
+            if (upg) { NSString *up = MUCertificatePinnedDigest(cert), *h = [conn.hostname copy]; NSUInteger p = conn.port; [MUDatabase performAsync:^{ [MUDatabase storeDigest:up forServerWithHostname:h port:p]; }]; }
             conn.ignoreSSLVerification = YES; [self showConnectingView]; [conn reconnect]; return;
         }
     }
@@ -210,7 +210,7 @@ static BOOL MUCertificateMatchesStoredDigest(MLCertificate *cert, NSString *stor
     [al addAction:[UIAlertAction actionWithTitle:mismatch ? NSLocalizedString(@"Trust New Certificate", nil) : NSLocalizedString(@"Trust Certificate", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         if (!curCert()) return;
         NSString *dig = MUCertificatePinnedDigest(cert), *h = [conn.hostname copy]; NSUInteger p = conn.port; conn.ignoreSSLVerification = YES; [ws showConnectingView];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [MUDatabase storeDigest:dig forServerWithHostname:h port:p]; dispatch_async(dispatch_get_main_queue(), ^{ if (curCert()) [conn reconnect]; }); });
+        [MUDatabase performAsync:^{ [MUDatabase storeDigest:dig forServerWithHostname:h port:p]; dispatch_async(dispatch_get_main_queue(), ^{ if (curCert()) [conn reconnect]; }); }];
     }]];
     [al addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"Show Certificates", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         MUConnectionController *o = ws; if (!curCert() || !o) return;
@@ -285,13 +285,13 @@ static BOOL MUCertificateMatchesStoredDigest(MLCertificate *cert, NSString *stor
     _lastLAReconnecting = NO; _lastLAParticipants = (NSInteger)MAX((NSUInteger)1, initCh.users.count);
     [MUCallActivityController.shared startWithServerName:_activeServerName ?: @"Mumble" userName:un ?: @"Mumble" channelName:_lastLAChannel muted:_lastLAMuted deafened:_lastLADeafened participantCount:_lastLAParticipants];
     _savePasswordOnJoin = NO; _password = nil; _username = nil; _hostname = nil; _displayName = nil;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    [MUDatabase performAsync:^{
         if (save && pw.length) {
             if (key >= 0) [MUDatabase storePassword:pw forFavouriteWithPrimaryKey:key];
             else [MUDatabase storeFavourite:[[MUFavouriteServer alloc] initWithDisplayName:(dn.length ? dn : h) hostName:h port:port userName:un password:pw]];
         }
         [MUDatabase storeUsername:un forServerWithHostname:h port:port]; [MUDatabase recordRecentServerWithHostname:h port:port displayName:dn username:un];
-    });
+    }];
     NSUInteger attempt = _connectionAttempt; MLConnection *c = _connection; MUServerRootViewController *root = _serverRoot; __weak MUConnectionController *ws = self;
     [self hideConnectingViewWithCompletion:^{
         MUConnectionController *o = ws; if (!o || attempt != o->_connectionAttempt || o->_connection != c || !o.hasActiveSession) return;

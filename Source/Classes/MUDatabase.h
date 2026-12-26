@@ -3,6 +3,7 @@
 @class MUFavouriteServer;
 @interface MUDatabase : NSObject
 + (void)initializeDatabase;
++ (void)performAsync:(dispatch_block_t)block;
 + (void)migrateLegacyCredentials;
 + (void)storeFavourite:(MUFavouriteServer *)favServ;
 + (void)storePassword:(NSString *)password forFavouriteWithPrimaryKey:(NSInteger)primaryKey;

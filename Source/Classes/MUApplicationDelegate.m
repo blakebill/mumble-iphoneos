@@ -70,10 +70,10 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
         _window.rootViewController = _onboardingNavigationController;
     } else _window.rootViewController = _tabBarController;
     [_window makeKeyAndVisible];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [MUDatabase initializeDatabase];
+    [MUDatabase initializeDatabase];
+    [MUDatabase performAsync:^{
         dispatch_async(dispatch_get_main_queue(), ^{ if (!self->_publistFetcher) { self->_publistFetcher = [MUPublicServerListFetcher new]; [self->_publistFetcher attemptUpdate]; } });
-    });
+    }];
 }
 - (void)navigationController:(UINavigationController *)nav willShowViewController:(UIViewController *)vc animated:(BOOL)animated {
     if (nav != _settingsNavigationController) return;
@@ -167,7 +167,7 @@ NSNotificationName const MUAudioTransmissionModeDidChangeNotification = @"MUAudi
 }
 - (void)sceneWillResignActive { if (!_connectionActive) [MLAudio.sharedAudio stop]; }
 - (void)sceneDidBecomeActive {
-    if (!_didCheckLegacyMigration) { _didCheckLegacyMigration = YES; dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [MUDatabase migrateLegacyCredentials]; }); }
+    if (!_didCheckLegacyMigration) { _didCheckLegacyMigration = YES; [MUDatabase performAsync:^{ [MUDatabase migrateLegacyCredentials]; }]; }
     MLAudio *a = MLAudio.sharedAudio; if (_connectionActive && !a.isRunning) { [self reloadPreferences]; [a start]; } [a resumeIfNeeded];
 }
 @end

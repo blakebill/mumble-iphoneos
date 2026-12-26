@@ -15,7 +15,14 @@ static NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, id> *> *p
 static NSString *MUHostKey(NSString *h) { return MUTrimmedHost(h, YES).lowercaseString; }
 static NSString *MUValidHost(NSString *h, NSInteger p) { NSString *k = MUHostKey(h); return (k.length && p > 0 && p <= UINT16_MAX) ? k : nil; }
 static NSString *MUEndpointKey(NSString *h, NSInteger p) { return [NSString stringWithFormat:@"%@:%ld", h, (long)p]; }
-static dispatch_queue_t MUDatabaseQueue(void) { static dispatch_queue_t q; static dispatch_once_t o; dispatch_once(&o, ^{ q = dispatch_queue_create("com.rubycore.mumble.database", DISPATCH_QUEUE_SERIAL); dispatch_queue_set_specific(q, MUDatabaseQueueKey, MUDatabaseQueueKey, NULL); }); return q; }
+static dispatch_queue_t MUDatabaseQueue(void) {
+    static dispatch_queue_t q; static dispatch_once_t o;
+    dispatch_once(&o, ^{
+        dispatch_queue_attr_t a = dispatch_queue_attr_make_with_qos_class(dispatch_queue_attr_make_with_autorelease_frequency(DISPATCH_QUEUE_SERIAL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM), QOS_CLASS_USER_INITIATED, 0);
+        q = dispatch_queue_create("com.rubycore.mumble.database", a); dispatch_queue_set_specific(q, MUDatabaseQueueKey, MUDatabaseQueueKey, NULL);
+    });
+    return q;
+}
 static void MUDatabasePerform(dispatch_block_t b) { if (dispatch_get_specific(MUDatabaseQueueKey) == MUDatabaseQueueKey) b(); else dispatch_sync(MUDatabaseQueue(), b); }
 static sqlite3_stmt *MUSQLPrepare(NSString *sql, BOOL *cached) {
     if (!db) return NULL;
@@ -75,7 +82,8 @@ static BOOL MUDeleteHostVariants(NSString *table, NSString *host, NSInteger port
     if (![fm fileExistsAtPath:hid] && [fm fileExistsAtPath:leg]) [fm moveItemAtPath:leg toPath:hid error:nil];
     if (![fm fileExistsAtPath:dst] && [fm fileExistsAtPath:hid]) [fm moveItemAtPath:hid toPath:dst error:nil];
 }
-+ (void)initializeDatabase { dispatch_async(MUDatabaseQueue(), ^{ [self openDatabaseIfNeeded]; }); }
++ (void)performAsync:(dispatch_block_t)b { if (b) dispatch_async(MUDatabaseQueue(), b); }
++ (void)initializeDatabase { [self performAsync:^{ [self openDatabaseIfNeeded]; }]; }
 + (void)migrateLegacyCredentials { MUDatabasePerform(^{ [self openDatabaseIfNeeded]; [self migrateCredentialsOnQueue]; }); }
 + (void)openDatabaseIfNeeded {
     if (db) return; [self moveOldDatabases];
